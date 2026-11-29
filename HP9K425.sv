@@ -104,6 +104,11 @@ localparam CONF_STR = {
 	"P2O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 
 	"P3O[19],Swap Alt/Win keys,No,Yes;",
+	// PS/2 keys go to one keyboard: HP-HIL or the Apollo keyboard on FRODO
+	// APCI0 (Domain/OS and the Domain monitor need it). MD also passes Domain
+	// keys to the HP boot ROM, so feeding both doubles every key. Auto follows
+	// the EEPROM's boot mode (HP -> HIL, Domain -> Domain); both stay attached
+	"P3O[21:20],Keyboard,Auto,HP-HIL,Domain;",
 
 	"P5O[5],Fast boot,Yes,No;",
 	// FRODO IISR bit 0: held on through a reset, the boot ROM and the Domain
@@ -349,6 +354,14 @@ ps2_hil_keymap keymap
 	.key_code(key_code)
 );
 
+// PS/2 key events for the Domain keyboard: one strobe per ps2_key[10] toggle.
+// Keyboard (status[21:20]): Auto (by the EEPROM's boot mode), HP-HIL, Domain.
+wire        boot_hp_mode;
+wire        kbd_domain = (status[21:20] == 2'd2) || (status[21:20] == 2'd0 && !boot_hp_mode);
+reg         dkey_t;
+always @(posedge clk_sys) dkey_t <= kbd_key[10];
+wire        dkey_stb = (kbd_key[10] != dkey_t) && !reset;
+
 // PS/2 mouse -> HIL: {toggle, Y, X, flags(yovf,xovf,ysign,xsign,1,m,r,l)}
 reg         mouse_t;
 always @(posedge clk_sys) mouse_t <= ps2_mouse[24];
@@ -396,12 +409,17 @@ hp425_top machine
 	.leds(leds),
 
 	.rtc_set(rtc),
-	.hil_key_stb(key_stb),
+	.hil_key_stb(key_stb && !kbd_domain),
 	.hil_key_code(key_code),
 	.hil_mouse_stb(mouse_t != ps2_mouse[24]),
 	.hil_mouse_dx({ps2_mouse[4], ps2_mouse[15:8]}),
 	.hil_mouse_dy({ps2_mouse[5], ps2_mouse[23:16]}),
 	.hil_mouse_btn(ps2_mouse[2:0]),
+	.dkbd_en(1'b1),
+	.dkbd_key_stb(dkey_stb && kbd_domain),
+	.dkbd_key_pressed(kbd_key[9]),
+	.dkbd_key_code(kbd_key[8:0]),
+	.boot_hp_mode(boot_hp_mode),
 	.img_mounted(img_mounted),
 	.img_size(img_size),
 	.img_readonly(img_readonly),

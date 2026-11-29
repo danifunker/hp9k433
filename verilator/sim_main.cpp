@@ -22,6 +22,9 @@
 //   --disk0 FILE / --disk1 FILE   SCSI disk images (IDs 0 / 1); writes go back to the file
 //   --cd FILE          CD-ROM image on ID 2: flat 2048-byte sectors (an .iso), read-only
 //   --key CYC:CODE     at clock CYC send HIL keycode CODE (hex; bit 0 = release); repeatable
+//   --dkey CYC:CODE    at clock CYC a PS/2 event into the Domain keyboard (APCI0):
+//                      CODE hex, 0x100 = E0 prefix, 0x800 = release; repeatable
+//   --no-dkbd          no Domain keyboard on APCI0
 //   --reset CYC        at clock CYC a 64-clock system reset (the OSD's Reset); repeatable
 //   --no-lan           no 98643A LAN card at select code 21 (default: present;
 //                      transmitted frames are logged as [LAN] and dropped)
@@ -348,6 +351,8 @@ int main(int argc, char **argv) {
 	int64_t stop_pc = -1;
 	std::vector<std::pair<uint32_t, uint16_t>> patches;
 	std::vector<std::pair<uint64_t, uint8_t>> keys;
+	std::vector<std::pair<uint64_t, uint16_t>> dkeys;
+	bool dkbd = true;
 	std::vector<uint64_t> resets;
 	bool lan = true;
 	const char *ee_path = nullptr, *ee_out = nullptr;
@@ -404,6 +409,13 @@ int main(int argc, char **argv) {
 			}
 			apci_in[v[0] - '0'] += t;
 		}
+		else if (a == "--dkey") {
+			const char *v = next();
+			const char *c = strchr(v, ':');
+			if (!c) { fprintf(stderr, "--dkey CYC:CODE\n"); return 2; }
+			dkeys.push_back({strtoull(v, nullptr, 0), (uint16_t)strtoul(c + 1, nullptr, 16)});
+		}
+		else if (a == "--no-dkbd") dkbd = false;
 		else if (a == "--key") {
 			const char *v = next();
 			const char *c = strchr(v, ':');
@@ -516,6 +528,14 @@ int main(int argc, char **argv) {
 		top->img_mounted = 0;
 		for (int d = 0; d < 3; d++)
 			if (disks[d].f && cycle == reset_clks + 20 + d) { top->img_mounted = 1 << d; top->img_size = disks[d].size; }
+		top->dkbd_en = dkbd;
+		top->dkbd_key_stb = 0;
+		for (auto &k : dkeys)
+			if (k.first == cycle) {
+				top->dkbd_key_stb = 1; top->dkbd_key_code = k.second & 0x1FF;
+				top->dkbd_key_pressed = !(k.second & 0x800);
+				printf("[DKEY] %03X @%llu\n", k.second, (unsigned long long)cycle);
+			}
 		top->hil_key_stb = 0;
 		for (auto &k : keys)
 			if (k.first == cycle) {

@@ -39,6 +39,7 @@ V_SRC = \
 	$(RTL)/lance.sv \
 	$(RTL)/eeprom4xx.sv \
 	$(RTL)/frodo.sv \
+	$(RTL)/apollo_kbd.sv \
 	$(RTL)/scsi/mb87030.sv \
 	$(RTL)/scsi/scsi_target.sv \
 	$(RTL)/cpu/hp_ap040.v \
@@ -71,7 +72,7 @@ V_OPT = -O3 --x-assign fast --x-initial fast --noassert --unroll-count 256 \
 MDIR   ?= obj_dir
 V_DEFS ?=
 V_FLAGS = -cc --exe --build -j 0 --Mdir $(MDIR) --top-module hp425_top \
-	+define+SIMULATION=1 $(V_DEFS) -I$(AP) $(V_WARN) $(V_OPT) \
+	+define+SIMULATION=1 $(V_DEFS) -I$(AP) -I$(RTL) $(V_WARN) $(V_OPT) \
 	-CFLAGS "-O2 -g" -o Vhp425_top
 
 EXE = $(MDIR)/Vhp425_top

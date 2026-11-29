@@ -20,6 +20,15 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
 
 - **HP mode:** the boot ROM's self-test passes completely with the real 1818-4990 ROM, the 1818-4739 EEPROM and the A1416A ROM. The console shows the BOOTROM 2.0 / MD11 1.95 banner, Configuration EEPROM, Utility Chip at 41, HP-HIL, HP-IB, DMA, RAM, RS-232 at 9, SCSI at 14, LAN at 21 THIN, and Bit Mapped Video at 133 (Console). The machine then enters system search (LAN packets).
 - **Domain mode:** typing `DOM` + Return switches the EEPROM's boot mode and reboots, as on the real machine. Booted with that EEPROM, MD runs its memory test (LED 3B) while polling the Domain keyboard UART (APCI0).
+- **Domain keyboard (2026-11-29):** `rtl/apollo_kbd.sv` on FRODO APCI0 (OSD Input > Domain keyboard, on by default), a port of MAME's `apollo_kbd.cpp`.
+  - It handles loopback, modes 0/1/2, the ID string, the beeper (1 kHz, mixed with the HIL beeper) and the mouse in mode 2. The tables come from MAME's, via `tools/apollo_kbd/mk_apollo_kbd_tab.py`.
+  - It sends with 5 ms between bytes. MD polls APCI0 about every 9.3 ms with the FIFO off, so back-to-back bytes (the `FF 00` answer to `00`) overwrote each other and the keyboard read ABSENT.
+  - The unit bench `tb/tb_apollo_kbd.sv` passes. In Verilator, with MD's memory and storage tests patched out (`--patch 33d92=7000 --patch 33d94=4e75 --patch 35ed4=7000 --patch 35ed6=4e75`), MD prints "Keyboard Tests - PASSED".
+  - `--dkey CYC:CODE` sends PS/2 events in the sim.
+  - **Key routing (OSD Input > Keyboard: Auto, HP-HIL, Domain):** PS/2 keys go to one keyboard. In HP mode MD passes Domain keyboard input to the HP boot ROM, so feeding both keyboards doubled every key (`dom` typed as `DDO`). Auto follows the EEPROM's boot mode (`eeprom4xx` `hp_mode`, byte $35B bit 1). Both keyboards stay attached for the self-tests.
+  - **Board (.92):** the HP self-test and the `DOM` switch work, and in Domain mode MD prints "Keyboard Tests - PASSED", with all the other MD tests passing. Return during "Seeking partner..." does not stop the network self-test load.
+  - **Cost:** 528 ALMs. The key tables are registered but Quartus did not infer ROMs from the case statements; initialised arrays would move them to M10K.
+- **Main_MiSTer:** branch `hp9k433-scsi_ethernet` (worktree `../Main_MiSTer_hp9k433`, from upstream/master e23f782) adds the `HP9K425` model row: CD on slot 2, write buffer on disk slots 0 and 1, network bits `[14:12]`, and the 385's `H3ETH001` LAN mailbox. It builds in WSL with `scratch/tools/build_main.sh` (arm-none-linux-gnueabihf 10.2). Not yet installed on the board.
 - **Quartus (17.0.2, 2026-11-29):** the full compile passes with 0 errors in 25 minutes and meets timing in every corner. Worst setup slack is +0.073 ns on the emu PLL's `general[1]` clock.
   - Usage: 37,796 / 41,910 ALMs (90 %), 446 / 553 M10K (81 %), 45 DSP, 3 PLLs.
   - The CPU takes about 22,400 ALMs, FRODO 830 and the EEPROM controller 95.
@@ -42,8 +51,8 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
 
 ## Next steps
 
-1. **Domain keyboard:** an Apollo keyboard model on APCI0 (1200 baud 8E1; MAME `apollo_kbd.cpp`), fed from PS/2, with the mouse through the keyboard. Domain/OS and MD need it.
-2. **MD console:** find where MD prints in Domain mode with an A1416A (the screen, or APCI1), and reach the `>` prompt.
+1. **MD console:** reach MD's `>` prompt on the board (service switch, or a key during the self-test file load), then try MD commands from the Domain keyboard.
+2. **Domain keyboard on Domain/OS:** check mode 1 key codes, the 7F repeat and the mouse once Domain/OS runs.
 3. **SCSI tape:** add the sequential device, then MD `boot` from `019593-001` (SYSBOOT), `ex calendar`, `ex invol` onto a blank disk image, and `ex domain_os`.
 4. **Board:** a first fit, Main's `HP9K425` row, `games/HP9K425/boot0-3.rom`, a test on .92, and EEPROM persistence (save the array to the SD card).
 5. **HP-UX:** install HP-UX 9/10 from CD on the same core (the 385 path).

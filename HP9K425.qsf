@@ -247,6 +247,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/hil_card.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/hpib.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/eeprom4xx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/frodo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/apollo_kbd.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ps2_hil_keymap.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/vram_ddr3.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/hp425_top.sv

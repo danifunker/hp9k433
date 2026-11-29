@@ -89,6 +89,13 @@ module hp425_top
 	input signed [8:0] hil_mouse_dx,     // right positive
 	input signed [8:0] hil_mouse_dy,     // up positive
 	input       [2:0] hil_mouse_btn,     // {middle, right, left}
+	// Domain keyboard on APCI0 (rtl/apollo_kbd.sv): PS/2 events; the mouse is
+	// the HIL one above (Domain mice plug into the keyboard)
+	input             dkbd_en,
+	input             dkbd_key_stb,
+	input             dkbd_key_pressed,
+	input       [8:0] dkbd_key_code,     // {E0, set-2 code}
+	output            boot_hp_mode,      // the EEPROM's boot mode is HP (not Domain)
 
 	// SCSI targets: disks on IDs 0 and 1, CD-ROM on ID 2 (MiSTer hps_io
 	// block interface, WIDE), packed {CD, disk 1, disk 0}
@@ -129,7 +136,7 @@ module hp425_top
 	output     [31:0] vram_wdata,
 	input             vram_ack,
 	input      [31:0] vram_rdata,
-	output signed [15:0] audio,           // HIL card beeper
+	output signed [15:0] audio,           // HIL card and Domain keyboard beepers
 	output      [7:0] display_enable,
 	output            gfx_unsupported,
 	input             gfx_packed_bit,     // card ROM header bus 0x1D bit 0 (A1416A): packed bit mode
@@ -483,6 +490,7 @@ end
 // human interface: 8042 + HIL link + RTC + beeper
 wire  [7:0] hil_dout;
 wire        hil_irq1, hil_nmi;
+wire signed [15:0] hil_audio;
 
 wire        hpib_card_reset;
 
@@ -499,7 +507,7 @@ hil_card hil (
 	.host_din(io8_wdata),
 	.host_dout(hil_dout),
 	.rtc_set(rtc_set),
-	.audio(audio),
+	.audio(hil_audio),
 	.kbd_stb(hil_key_stb),
 	.kbd_code(hil_key_code),
 	.mouse_stb(hil_mouse_stb),
@@ -574,7 +582,8 @@ eeprom4xx eeprom (
 	.ld_addr(ee_ld_addr),
 	.ld_data(ee_ld_data),
 	.ld_q(ee_ld_q),
-	.dirty(ee_dirty)
+	.dirty(ee_dirty),
+	.hp_mode(boot_hp_mode)
 );
 
 // FRODO utility chip ($41C000), IPL 5
@@ -591,10 +600,29 @@ frodo frodo (
 	.irq(frodo_irq),
 	.service_sw(service_sw),
 	.txd(apci_txd),
-	.rxd(apci_rxd),
+	.rxd({apci_rxd[3:1], apci_rxd[0] & (dkbd_txd | !dkbd_en)}),
 	.tx_stb(apci_tx_stb),
 	.tx_byte(apci_tx_byte)
 );
+
+// Domain keyboard on APCI0.  A keyboard is not reset by the CPU's RESET
+// instruction, so it takes the power-on reset only.
+wire dkbd_txd, dkbd_beep;
+apollo_kbd #(.CLK_HZ(33_000_000)) dkbd (
+	.clk(clk),
+	.reset(reset || !dkbd_en),
+	.rxd(apci_txd[0]),
+	.txd(dkbd_txd),
+	.key_stb(dkbd_key_stb),
+	.key_pressed(dkbd_key_pressed),
+	.key_code(dkbd_key_code),
+	.mouse_stb(hil_mouse_stb),
+	.mouse_dx(hil_mouse_dx),
+	.mouse_dy(hil_mouse_dy),
+	.mouse_btn(hil_mouse_btn),
+	.beep(dkbd_beep)
+);
+assign audio = hil_audio + (dkbd_beep ? 16'sd4096 : 16'sd0);
 
 // 98643A LAN (select code 21).  Card RAM reads take a clock (lan_wait).
 wire        lan_irq;

@@ -44,7 +44,11 @@ module eeprom4xx
 	input      [10:0] ld_addr,
 	input       [7:0] ld_data,
 	output reg  [7:0] ld_q,
-	output reg        dirty        // set by every CPU write that changed the array
+	output reg        dirty,       // set by every CPU write that changed the array
+
+	// boot mode: misc-constants byte $35B bit 1 (1818-4739 layout): 1 = HP,
+	// 0 = Domain (DOM + Return writes $22 -> $20); for the keyboard routing
+	output reg        hp_mode
 );
 
 reg  [7:0] mem [0:2047];
@@ -114,6 +118,14 @@ always @(posedge clk) begin
 		mem[ld_addr] <= ld_data;
 	else if (!reset && reg_cs && reg_we && reg_be[0] && is_data && wen)
 		mem[k] <= reg_din[7:0];
+end
+
+initial hp_mode = 1'b1;
+always @(posedge clk) begin
+	if (ld_we && ld_addr == 11'h35B)
+		hp_mode <= ld_data[1];
+	else if (!reset && reg_cs && reg_we && reg_be[0] && is_data && wen && k == 11'h35B)
+		hp_mode <= reg_din[1];
 end
 
 endmodule
