@@ -28,7 +28,13 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
   - **Key routing (OSD Input > Keyboard: Auto, HP-HIL, Domain):** PS/2 keys go to one keyboard. In HP mode MD passes Domain keyboard input to the HP boot ROM, so feeding both keyboards doubled every key (`dom` typed as `DDO`). Auto follows the EEPROM's boot mode (`eeprom4xx` `hp_mode`, byte $35B bit 1). Both keyboards stay attached for the self-tests.
   - **Board (.92):** the HP self-test and the `DOM` switch work, and in Domain mode MD prints "Keyboard Tests - PASSED", with all the other MD tests passing. Return during "Seeking partner..." does not stop the network self-test load.
   - **Cost:** 528 ALMs. The key tables are registered but Quartus did not infer ROMs from the case statements; initialised arrays would move them to M10K.
-- **Main_MiSTer:** branch `hp9k433-scsi_ethernet` (worktree `../Main_MiSTer_hp9k433`, from upstream/master e23f782) adds the `HP9K425` model row: CD on slot 2, write buffer on disk slots 0 and 1, network bits `[14:12]`, and the 385's `H3ETH001` LAN mailbox. It builds in WSL with `scratch/tools/build_main.sh` (arm-none-linux-gnueabihf 10.2). Not yet installed on the board.
+- **Main_MiSTer:** branch `hp9k433-scsi_ethernet` (worktree `../Main_MiSTer_hp9k433`, from upstream/master e23f782) adds the `HP9K425` model row: CD on slot 2, write buffer on disk slots 0 and 1, network bits `[14:12]`, and the 385's `H3ETH001` LAN mailbox. It builds in WSL with `scratch/tools/build_main.sh` (arm-none-linux-gnueabihf 10.2).
+  - **Installed on .92** (md5 ee000776…; the previous Main is `/media/fat/MiSTer.bak-20261129-pre-hp9k433`).
+  - **LAN:** the mailbox shows `H3ETH001`, and Main drains TX and fills RX.
+  - **SCSI:** `games/HP9K425/disktest.mgl` mounts `NetBSD92-test.img` (a copy of the 385's image) on ID 0. The boot ROM boots it, and **NetBSD 9.2 GENERIC comes up as an "HP 9000/433t"**.
+    - It finds `dnkbd0 at frodo0: model <3-@> <2-0> <SD-03863-MS>` (the Domain keyboard model), the HIL keyboard and mouse, `com1`/`com2` on FRODO, `le0`, `spc0` with `sd0` 639 MB and `cd0`, and `topcat0` 1280x1024x8.
+    - The clock is UTC from Main.
+    - `le0` gets a DHCP lease (192.168.99.51) and answers ping from the LAN.
 - **Quartus (17.0.2, 2026-11-29):** the full compile passes with 0 errors in 25 minutes and meets timing in every corner. Worst setup slack is +0.073 ns on the emu PLL's `general[1]` clock.
   - Usage: 37,796 / 41,910 ALMs (90 %), 446 / 553 M10K (81 %), 45 DSP, 3 PLLs.
   - The CPU takes about 22,400 ALMs, FRODO 830 and the EEPROM controller 95.
