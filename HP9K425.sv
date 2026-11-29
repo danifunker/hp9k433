@@ -655,6 +655,9 @@ scanout #(.BASE(29'h0600_0000), .OVL(29'h0604_0000)) scan
 	.rgb(so_pix)
 );
 
+// The scaler's framebuffer is not used: scanout drives the video port.  The
+// QSF leaves MISTER_FB off to save the scaler's framebuffer palette.
+`ifdef MISTER_FB
 assign FB_EN          = 1'b0;
 assign FB_FORMAT      = 5'b00011;
 assign FB_WIDTH       = 12'd1280;
@@ -662,10 +665,13 @@ assign FB_HEIGHT      = 12'd1024;
 assign FB_BASE        = 32'h3000_0000;
 assign FB_STRIDE      = 14'd2048;
 assign FB_FORCE_BLANK = 1'b0;
+`ifdef MISTER_FB_PALETTE
 assign FB_PAL_CLK     = clk_sys;
 assign FB_PAL_ADDR    = 8'd0;
 assign FB_PAL_DOUT    = 24'd0;
 assign FB_PAL_WR      = 1'b0;
+`endif
+`endif
 
 assign CLK_VIDEO = clk_sys;
 assign CE_PIXEL  = 1'b1;

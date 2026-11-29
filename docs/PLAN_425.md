@@ -23,6 +23,11 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
 - **Quartus (17.0.2, 2026-11-29):** the full compile passes with 0 errors in 25 minutes and meets timing in every corner. Worst setup slack is +0.073 ns on the emu PLL's `general[1]` clock.
   - Usage: 37,796 / 41,910 ALMs (90 %), 446 / 553 M10K (81 %), 45 DSP, 3 PLLs.
   - The CPU takes about 22,400 ALMs, FRODO 830 and the EEPROM controller 95.
+  - **Trim (same day):** the QSF turns off framework features the core does not use: `MISTER_FB` and its palette (`FB_EN` is 0, since the scanout drives the video port), ALSA, YC/composite output, and the scaler's adaptive scanline filter.
+    - Result: 36,862 ALMs (88 %, 934 fewer), 447 M10K, 39 DSP.
+    - Worst setup slack: +0.254 ns on pll_hdmi; the core clock went from +0.073 to +0.499 ns.
+    - The board shows the same HP and Domain self-tests.
+    - Most of what is left is the 68040: about 22,400 ALMs, of which the integer core is 13,100 and the FPU 4,600.
   - The critical warnings come from `sys/` (the scaler's `mode` port width) and the fitter's inapplicable I/O-rule table, as in the other cores.
 - **Board (.92, 2026-11-29, stock Main_MiSTer):** `tools/mister/board.sh push`, `games` and `load` with the four ROMs in `games/HP9K425/` (`boot0.rom` = 1818-4990 as dumped).
   - **HP mode:** the self-test matches the simulation, with RAM 33554116 bytes (32 MB) and HP-HIL.Keyboard, and ends in System Search Mode within 12 s of the load.
