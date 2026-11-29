@@ -24,7 +24,16 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
   - Usage: 37,796 / 41,910 ALMs (90 %), 446 / 553 M10K (81 %), 45 DSP, 3 PLLs.
   - The CPU takes about 22,400 ALMs, FRODO 830 and the EEPROM controller 95.
   - The critical warnings come from `sys/` (the scaler's `mode` port width) and the fitter's inapplicable I/O-rule table, as in the other cores.
-  - Not yet tried on the board.
+- **Board (.92, 2026-11-29, stock Main_MiSTer):** `tools/mister/board.sh push`, `games` and `load` with the four ROMs in `games/HP9K425/` (`boot0.rom` = 1818-4990 as dumped).
+  - **HP mode:** the self-test matches the simulation, with RAM 33554116 bytes (32 MB) and HP-HIL.Keyboard, and ends in System Search Mode within 12 s of the load.
+  - **Domain switch:** typing `DOM` + Return through the KVM (PS/2 → HIL) switches to Domain mode and reboots. The change lives only in the FPGA's EEPROM copy: reloading the core reloads `boot3.rom`.
+  - **Domain mode, all MD tests PASSED:**
+    - memory: FF800000-FFFFC000, about a minute for the second range;
+    - storage: SCSI IDs 0-2 "not ready", since no disks were mounted;
+    - Utility Chip SIO internal loopback 0-3;
+    - interrupt I/O, priority interrupt and timer overflow.
+  - **Domain keyboard:** ABSENT, as expected.
+  - MD then starts SELF_TEST FILE LOAD on the 98643 (node ID 02E57B) and keeps retrying "Seeking partner..." / "802.3: receive timeout". Reaching the `>` prompt needs the Domain keyboard (next step 1).
 
 ## Next steps
 
