@@ -20,7 +20,11 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
 
 - **HP mode:** the boot ROM's self-test passes completely with the real 1818-4990 ROM, the 1818-4739 EEPROM and the A1416A ROM. The console shows the BOOTROM 2.0 / MD11 1.95 banner, Configuration EEPROM, Utility Chip at 41, HP-HIL, HP-IB, DMA, RAM, RS-232 at 9, SCSI at 14, LAN at 21 THIN, and Bit Mapped Video at 133 (Console). The machine then enters system search (LAN packets).
 - **Domain mode:** typing `DOM` + Return switches the EEPROM's boot mode and reboots, as on the real machine. Booted with that EEPROM, MD runs its memory test (LED 3B) while polling the Domain keyboard UART (APCI0).
-- **Quartus:** analysis and elaboration pass. No fit has been done yet: the 256 KB boot ROM adds about 100 M10K over the 385.
+- **Quartus (17.0.2, 2026-11-29):** the full compile passes with 0 errors in 25 minutes and meets timing in every corner. Worst setup slack is +0.073 ns on the emu PLL's `general[1]` clock.
+  - Usage: 37,796 / 41,910 ALMs (90 %), 446 / 553 M10K (81 %), 45 DSP, 3 PLLs.
+  - The CPU takes about 22,400 ALMs, FRODO 830 and the EEPROM controller 95.
+  - The critical warnings come from `sys/` (the scaler's `mode` port width) and the fitter's inapplicable I/O-rule table, as in the other cores.
+  - Not yet tried on the board.
 
 ## Next steps
 
