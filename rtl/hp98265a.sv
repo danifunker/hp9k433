@@ -60,7 +60,9 @@ module hp98265a
 	output     [63:0] tape_dbg_ev,
 	output     [63:0] tape_dbg_live,
 	output     [63:0] spc_dbg,            // debug: rtl/scsi/mb87030.sv dbg
-	output      [2:0] ack_src             // debug: who drives ACK {tape, targets, SPC}
+	output      [2:0] ack_src,            // debug: who drives ACK {tape, targets, SPC}
+	output            spc_ev_stb,         // debug: SPC events (rtl/scsi/mb87030.sv)
+	output     [63:0] spc_ev
 );
 
 reg  [7:0] control;
@@ -103,7 +105,9 @@ mb87030 spc (
 	.scsi_data_i(bus_d),
 	.scsi_rst_i(bus_c[8]), .scsi_atn_i(bus_c[7]), .scsi_sel_i(bus_c[6]), .scsi_bsy_i(bus_c[5]),
 	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0]),
-	.dbg(spc_dbg)
+	.dbg(spc_dbg),
+	.dbg_ev_stb(spc_ev_stb),
+	.dbg_ev(spc_ev)
 );
 assign ack_src = {c_tape[4], c_tgt[4], c_spc[4]};
 

@@ -693,6 +693,14 @@ wire  [7:0] dma_dack_wdata;
 wire  [7:0] dma_dack_rdata;
 wire        scsi_irq;
 
+// debug: the tape's and the SPC's events as one stream (both in the same
+// clock: the tape's), and who drives ACK
+wire  [2:0] dbg_ack_src;
+wire        tape_ev_stb, spc_ev_stb;
+wire [63:0] tape_ev, spc_ev;
+assign dbg_ev_stb = tape_ev_stb || spc_ev_stb;
+assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev;
+
 hp98265a scsi (
 	.clk(clk),
 	.reset(dio_reset),
@@ -721,15 +729,16 @@ hp98265a scsi (
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr),
 	.sd_buff_din(sd_buff_din),
-	.tape_dbg_ev_stb(dbg_ev_stb),
-	.tape_dbg_ev(dbg_ev),
+	.tape_dbg_ev_stb(tape_ev_stb),
+	.tape_dbg_ev(tape_ev),
 	.tape_dbg_live(dbg_live),
 	.spc_dbg(dbg_live3),
-	.ack_src(dbg_ack_src)
+	.ack_src(dbg_ack_src),
+	.spc_ev_stb(spc_ev_stb),
+	.spc_ev(spc_ev)
 );
 
 // the last LED code and device access, from the trace port
-wire [2:0] dbg_ack_src;
 reg  [7:0] dbg_led;
 reg  [2:0] dbg_kind;
 reg [31:0] dbg_addr;

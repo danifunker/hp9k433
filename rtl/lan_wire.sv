@@ -147,11 +147,18 @@ assign rx_q = rxb_q;
 // ---- state -----------------------------------------------------------------
 localparam [3:0] S_BOOT = 4'd0, S_IDLE = 4'd1, S_NB = 4'd2, S_TXA = 4'd3, S_TXB = 4'd4,
                  S_TXHDR = 4'd5, S_TXPTR = 4'd6, S_TXDONE = 4'd7, S_TXR = 4'd8,
-                 S_RXW = 4'd9, S_RXHDR = 4'd10, S_RXBYTE = 4'd11, S_DBGC = 4'd12, S_LIVE2 = 4'd13, S_LIVE3 = 4'd14;
+                 S_RXW = 4'd9, S_RXHDR = 4'd10, S_RXBYTE = 4'd11, S_DBGC = 4'd12, S_LIVE2 = 4'd13, S_LIVE3 = 4'd14, S_DBGQ = 4'd15;
 
-// debug: the latest event waits here (one deep: a newer one replaces it)
-reg         dbg_pend;
-reg  [63:0] dbg_w;
+// debug: events wait in a 16-deep FIFO (M10K: registered read); a full FIFO drops
+reg  [63:0] dbg_fifo [0:15];
+reg   [3:0] dbg_wp, dbg_rp;
+reg  [63:0] dbg_q;
+wire        dbg_pend = dbg_wp != dbg_rp;
+wire        dbg_full = (dbg_wp + 4'd1) == dbg_rp;
+always @(posedge clk) begin
+	if (dbg_ev_stb && !dbg_full) dbg_fifo[dbg_wp] <= dbg_ev;
+	dbg_q <= dbg_fifo[dbg_rp];
+end
 reg  [31:0] dbg_n;
 reg  [$clog2(LIVE + 1)-1:0] live_tmr;
 reg   [3:0] st, nret;
@@ -225,7 +232,7 @@ always @(posedge clk) begin
 		rx_full <= 1'b0; rxr_pend <= 1'b0; pace <= 15'd0;
 		txw <= 32'd0; txr_c <= 32'd0; rxr <= 32'd0; rxw_c <= 32'd0;
 		poll_tmr <= {PW{1'b0}}; txr_tmr <= {TPW{1'b0}}; tx_wait <= {TWW{1'b0}};
-		dbg_pend <= 1'b0; dbg_n <= 32'd0; live_tmr <= 0;
+		dbg_wp <= 4'd0; dbg_rp <= 4'd0; dbg_n <= 32'd0; live_tmr <= 0;
 	end else begin
 		if (poll_tmr != 0) poll_tmr <= poll_tmr - 1'd1;
 		if (txr_tmr != 0) txr_tmr <= txr_tmr - 1'd1;
@@ -278,8 +285,7 @@ always @(posedge clk) begin
 				poll_tmr <= POLL;
 				nb(NB_RXW, 1'b0, 64'd0, S_RXW);
 			end else if (dbg_pend) begin
-				dbg_pend <= 1'b0;
-				nb(NB_DBGR + {8'd0, dbg_n[4:0]}, 1'b1, dbg_w, S_DBGC);
+				st <= S_DBGQ;                        // dbg_q <- dbg_fifo[dbg_rp]
 			end else if (live_tmr == 0) begin
 				live_tmr <= LIVE;
 				nb(NB_LIVE, 1'b1, dbg_live, S_LIVE2);
@@ -301,6 +307,7 @@ always @(posedge clk) begin
 		end
 		S_TXDONE: begin tx_pend <= 1'b0; tx_free <= 1'b1; st <= S_IDLE; end
 		S_TXR: begin txr_c <= n_rd[31:0]; st <= S_IDLE; end
+		S_DBGQ: begin dbg_rp <= dbg_rp + 4'd1; nb(NB_DBGR + {8'd0, dbg_n[4:0]}, 1'b1, dbg_q, S_DBGC); end
 		S_DBGC: begin dbg_n <= dbg_n + 32'd1; nb(NB_DBGN, 1'b1, {32'd0, dbg_n + 32'd1}, S_IDLE); end
 		S_LIVE2: nb(NB_LIVE2, 1'b1, dbg_live2, S_LIVE3);
 		S_LIVE3: nb(NB_LIVE3, 1'b1, dbg_live3, S_IDLE);
@@ -332,7 +339,7 @@ always @(posedge clk) begin
 
 		// the LANCE's side
 		if (mac_stb) mac_pend <= 1'b1;
-		if (dbg_ev_stb) begin dbg_pend <= 1'b1; dbg_w <= dbg_ev; end
+		if (dbg_ev_stb && !dbg_full) dbg_wp <= dbg_wp + 4'd1;
 		if (tx_send && tx_free) begin
 			tx_free <= 1'b0; tx_pend <= 1'b1; tlen <= tx_len; tx_wait <= {TWW{1'b0}};
 		end

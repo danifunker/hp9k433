@@ -93,7 +93,11 @@ module mb87030
 	input            scsi_req_i, scsi_msg_i, scsi_cd_i, scsi_io_i,
 
 	// debug: {state, INTS, SCMD, PCTL, init_conn, busy, xfer_ip, dma, dreq_en, send_atn, 0, our lines, bus lines, 0}
-	output    [63:0] dbg
+	output    [63:0] dbg,
+	// debug events: {F0, value written, PCTL, bus lines, state, time} for each SCMD
+	// write, {F1, new INTS, ...} for each INTS change; time in 256-clock units
+	output reg        dbg_ev_stb,
+	output reg [63:0] dbg_ev
 );
 
 // ---- control line bits (MAME nscsi S_* order) ----
@@ -182,6 +186,22 @@ assign {scsi_rst_o, scsi_atn_o, scsi_ack_o, scsi_req_o, scsi_sel_o,
 assign scsi_data_o = (scsi_io_i && !bctl[0]) ? 8'h00 : odata;
 
 assign irq = sctl[0] && (ints != 8'h00);
+reg [33:0] dbg_t;
+reg  [7:0] dbg_ints_q;
+always @(posedge clk) begin
+	dbg_t      <= dbg_t + 34'd1;
+	dbg_ints_q <= ints;
+	dbg_ev_stb <= 1'b0;
+	if (cs && we && rs == 4'd2) begin
+		dbg_ev_stb <= 1'b1;
+		dbg_ev     <= {8'hF0, din, pctl, bus_ctl, state, dbg_t[33:8]};
+	end
+	else if (ints != dbg_ints_q) begin
+		dbg_ev_stb <= 1'b1;
+		dbg_ev     <= {8'hF1, ints, pctl, bus_ctl, state, dbg_t[33:8]};
+	end
+end
+
 assign dbg = {state, ints, scmd, pctl, init_conn, spc_busy, xfer_ip, dma_xfer, dreq_en, send_atn,
               2'd0, bctl, bus_ctl, 9'd0};
 
@@ -533,7 +553,13 @@ always @(*) begin
 				set_ctrl(9'd0, L_ATN);
 			end
 			3'd3:                                         // set ATN
-				if (state == S_IDLE) send_atn_n = 1'b1;
+				// latched for the next selection only while not connected;
+				// connected (an idle state machine between transfers) it goes
+				// on the bus now.  MAME tests only "state == Idle", which also
+				// catches a connected initiator: the HP boot ROM's abort
+				// (0x135C8: set ATN, then a padded transfer until MESSAGE OUT)
+				// then never raised ATN
+				if (state == S_IDLE && !init_conn) send_atn_n = 1'b1;
 				else set_ctrl(L_ATN, L_ATN);
 			3'd4:                                         // transfer
 				if (init_conn) begin
@@ -541,6 +567,11 @@ always @(*) begin
 					dreq_en_n  = 1'b0;
 					spc_busy_n = 1'b1;
 					xfer_ip_n  = 1'b1;
+					// the ACK held on the last MESSAGE IN byte goes with the
+					// next transfer (or REQ never comes: the target waits for
+					// ACK to drop).  The boot ROM's abort starts its padded
+					// transfer right after a held message byte
+					set_ctrl(9'd0, L_ACK);
 					go(S_X_WREQ, D5, 1'b0);
 				end
 			3'd5: ;                                       // transfer pause

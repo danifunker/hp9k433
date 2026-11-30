@@ -26,6 +26,7 @@
 //   --tape FILE        cartridge tape on ID 3: a cptape .ct image, read-only
 //   --hps-chunk-lat CYC  extra read latency whenever a read leaves Main's
 //                      32-block buffer (its SD card refill), e.g. 100000
+//   --hps-lat CYC      extra latency on every disk request (Main's loop), e.g. 30000
 //   --key CYC:CODE     at clock CYC send HIL keycode CODE (hex; bit 0 = release); repeatable
 //   --dkey CYC:CODE    at clock CYC a PS/2 event into the Domain keyboard (APCI0):
 //                      CODE hex, 0x100 = E0 prefix, 0x800 = release; repeatable
@@ -212,6 +213,7 @@ static uint8_t blk_buf[16384];       // up to 32 blocks per request (sd_blk_cnt)
 // Main serves reads from a 16 KB (32-block) buffer per disk and refills it
 // (an SD card read) when a request leaves it: --hps-chunk-lat adds that delay
 static int hps_chunk_lat = 0;
+static int hps_lat = 0;              // --hps-lat: every request (Main's service loop)
 static int64_t hps_chunk_base[4] = {-1, -1, -1, -1};
 
 static void disk_service() {
@@ -224,6 +226,7 @@ static void disk_service() {
 			int n = ((top->sd_blk_cnt >> (6 * d)) & 0x3F) + 1;
 			blk_disk = d; blk_write = wr; blk_wait = 64; blk_phase = 1; blk_word = 0; blk_words = 256 * n;
 			uint32_t lba = top->sd_lba[d];
+			blk_wait += hps_lat;
 			if (hps_chunk_lat && !wr) {
 				if (hps_chunk_base[d] < 0 || lba < hps_chunk_base[d] || lba + n > hps_chunk_base[d] + 32) {
 					blk_wait += hps_chunk_lat;
@@ -393,6 +396,7 @@ int main(int argc, char **argv) {
 		else if (a == "--cd") disk_path[2] = next();
 		else if (a == "--tape") disk_path[3] = next();
 		else if (a == "--hps-chunk-lat") hps_chunk_lat = (int)strtol(next(), nullptr, 0);
+		else if (a == "--hps-lat") hps_lat = (int)strtol(next(), nullptr, 0);
 		else if (a == "--ram-mb") ram_mb = strtoul(next(), nullptr, 0);
 		else if (a == "--cycles") max_cycles = strtoull(next(), nullptr, 0);
 		else if (a == "--log") log_path = next();

@@ -59,6 +59,15 @@ def main():
     first = max(0, n - min(a.n, 32))
     for i in range(first, n):
         e = w64(0x100 + 8 * (i % 32))
+        if e >> 57 == 0x78:
+            # SPC event: {F0 SCMD write | F1 INTS change, value, PCTL, bus lines, state, time / 256 clocks}
+            tag, val, pc = e >> 56, (e >> 48) & 0xFF, (e >> 40) & 0xFF
+            bl = (e >> 31) & 0x1FF
+            seen = [spc_lines[j] for j in range(9) if bl & (1 << (8 - j))]
+            what = f'SCMD <- {val:02X} (cmd {val >> 5})' if tag == 0xF0 else f'INTS -> {val:02X}'
+            print(f'  #{i:5d}  SPC {what:22s} PCTL {pc:02X}  state {(e >> 26) & 0x1F:2d}'
+                  f'  bus [{" ".join(seen)}]  t {(e & 0x3FFFFFF) * 256 / 33e6 * 1e3:10.3f} ms')
+            continue
         op, ln, stt = e >> 56, (e >> 48) & 0xFF, (e >> 40) & 0xFF
         key, asc = (e >> 36) & 0xF, (e >> 28) & 0xFF
         fm, eom, ili = (e >> 27) & 1, (e >> 26) & 1, (e >> 25) & 1
