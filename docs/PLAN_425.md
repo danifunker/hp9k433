@@ -63,9 +63,13 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
   - **Debug readout:** the core writes tape commands, SPC SCMD writes and INTS changes (a 32-entry ring), and the tape's and SPC's live state into the LAN mailbox (DDR3 0x1FF00040...); `python tools/mister/tapedbg.py` reads and decodes them over ssh.
   - The boot tape: file 0 SYSBOOT (16 blocks), file 1 the volume labels (VOL1 SR10.4 apollo), file 2 a backup stream (104,815 blocks); the first "calendar" entry is at block 16,329.
 
+- **Calendar program (2026-11-30, board .92 and sim):** `ex calendar` now loads the SR10.4 calendar program from the boot tape (low FFC04000, high FFC8FFFF, start FFC040FA; SYSBOOT prints that line) and its own SCSI driver runs its start-up through (IDENTIFY + SDTR, RESERVE, REQUEST SENSE, RESERVE, INQUIRY, RELEASE). Fixes on the way, each found with the board readout or the sim: Set ATN while connected, a Transfer drops a held ACK, SSTS keeps "transfer in progress" after a mismatch, a Transfer clears "service required", the 98265A's 32-bit DMA packing registers (+9, +B, +D, +F), a DMA read drains the SPC FIFO before service required, and a 98620 channel reset drops its interrupt.
+  - **Open:** calendar then takes a bus error in its "ring0" (Apollo token ring) driver init at 0xFFC65580, `MOVE.W $20000(A3),D0` on 0x30064000 (an AT-bus address: 0x30000000 is the Apollo DN AT bus; calendar's own probe of 0x30000087 bus-errors, correctly). Its driver dispatcher (0xFFC646D0) skips bus-type-3 (AT) devices only while the byte at 0xFFC6283A is clear; it is set, from parameters filled in at start-up (no direct writer in the image). Same on the board (real SYSBOOT hand-off) and in the sim.
+  - **Sim shortcut:** `--load 330000000:FFC04000:../scratch/calendar_ffc04000.bin` and MD's `g 0ffc040fa` run calendar in ~20 min instead of a 35,000-block tape scan (keys: `scratch/cal_keys.txt`; the image comes from `tools/domain/wbak_stream.py`, blocks 32137:188 on).
+
 ## Next steps
 
-1. **Install:** get `ex calendar` past the first filemark on the board, then `ex invol` (option 1 initialise the disk, 8 the paging file), `ex calendar`, `ex domain_os` / `boot`, and the four SR10.4 software tapes.
+1. **Install:** get calendar past the ring0 bus error (find what sets 0xFFC6283A, or what a real 425t returns at 0x30064000), then `ex invol` (option 1 initialise the disk, 8 the paging file), `ex calendar`, `ex domain_os` / `boot`, and the four SR10.4 software tapes.
 2. **Domain keyboard on Domain/OS:** check mode 1 key codes, the 7F repeat and the mouse once Domain/OS runs.
 3. **EEPROM persistence** (save the array to the SD card), so Domain mode survives a core reload.
 4. **HP-UX:** install HP-UX 9/10 from CD on the same core (the 385 path).
