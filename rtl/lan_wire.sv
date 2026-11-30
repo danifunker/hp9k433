@@ -84,6 +84,7 @@ module lan_wire
 	input      [63:0] dbg_live,
 	input      [63:0] dbg_live2,
 	input      [63:0] dbg_live3,
+	input      [63:0] dbg_live4,     // the CPU: {IR, SR, PC}
 	input             ena,          // OSD network not Off; when 0, TX frames are taken and dropped, nothing is received
 	input      [47:0] mac,          // station address, [47:40] = first byte on the wire
 	input             mac_stb,      // mac changed (LANCE INIT): rewrite the MAC word
@@ -112,7 +113,7 @@ module lan_wire
 localparam [12:0] NB_MAGIC = 13'h0000, NB_GEN = 13'h0001, NB_TXW = 13'h0002, NB_TXR = 13'h0003,
                   NB_RXW   = 13'h0004, NB_RXR = 13'h0005, NB_MAC = 13'h0006;
 localparam [12:0] NB_TX = 13'h0200, NB_RX = 13'h0A00;       // $1000 / 8, $5000 / 8; slots of $100 words
-localparam [12:0] NB_DBGN = 13'h0008, NB_LIVE = 13'h0009, NB_LIVE2 = 13'h000A, NB_LIVE3 = 13'h000B,
+localparam [12:0] NB_DBGN = 13'h0008, NB_LIVE = 13'h0009, NB_LIVE2 = 13'h000A, NB_LIVE3 = 13'h000B, NB_LIVE4 = 13'h000C,
                   NB_DBGR = 13'h0020;
 localparam        LIVE = CLK_HZ / 100;                      // live words every 10 ms
 localparam [63:0] MAGIC = 64'h4833_4554_4830_3031;          // "H3ETH001"
@@ -145,9 +146,10 @@ end
 assign rx_q = rxb_q;
 
 // ---- state -----------------------------------------------------------------
-localparam [3:0] S_BOOT = 4'd0, S_IDLE = 4'd1, S_NB = 4'd2, S_TXA = 4'd3, S_TXB = 4'd4,
-                 S_TXHDR = 4'd5, S_TXPTR = 4'd6, S_TXDONE = 4'd7, S_TXR = 4'd8,
-                 S_RXW = 4'd9, S_RXHDR = 4'd10, S_RXBYTE = 4'd11, S_DBGC = 4'd12, S_LIVE2 = 4'd13, S_LIVE3 = 4'd14, S_DBGQ = 4'd15;
+localparam [4:0] S_BOOT = 5'd0, S_IDLE = 5'd1, S_NB = 5'd2, S_TXA = 5'd3, S_TXB = 5'd4,
+                 S_TXHDR = 5'd5, S_TXPTR = 5'd6, S_TXDONE = 5'd7, S_TXR = 5'd8,
+                 S_RXW = 5'd9, S_RXHDR = 5'd10, S_RXBYTE = 5'd11, S_DBGC = 5'd12, S_LIVE2 = 5'd13, S_LIVE3 = 5'd14,
+                 S_DBGQ = 5'd15, S_LIVE4 = 5'd16;
 
 // debug: events wait in a 16-deep FIFO (M10K: registered read); a full FIFO drops
 reg  [63:0] dbg_fifo [0:15];
@@ -161,7 +163,7 @@ always @(posedge clk) begin
 end
 reg  [31:0] dbg_n;
 reg  [$clog2(LIVE + 1)-1:0] live_tmr;
-reg   [3:0] st, nret;
+reg   [4:0] st, nret;
 reg   [2:0] bk;
 
 reg  [31:0] tick = 32'd0;
@@ -216,7 +218,7 @@ always @(posedge clk) begin
 	else begin acc <= acc_n[31:0]; bit_tick <= 1'b0; end
 end
 
-task nb(input [12:0] a, input w, input [63:0] d, input [3:0] r);
+task nb(input [12:0] a, input w, input [63:0] d, input [4:0] r);
 	begin n_a <= a; n_we <= w; n_wd <= d; nret <= r; n_req <= 1'b1; st <= S_NB; end
 endtask
 
@@ -310,7 +312,8 @@ always @(posedge clk) begin
 		S_DBGQ: begin dbg_rp <= dbg_rp + 4'd1; nb(NB_DBGR + {8'd0, dbg_n[4:0]}, 1'b1, dbg_q, S_DBGC); end
 		S_DBGC: begin dbg_n <= dbg_n + 32'd1; nb(NB_DBGN, 1'b1, {32'd0, dbg_n + 32'd1}, S_IDLE); end
 		S_LIVE2: nb(NB_LIVE2, 1'b1, dbg_live2, S_LIVE3);
-		S_LIVE3: nb(NB_LIVE3, 1'b1, dbg_live3, S_IDLE);
+		S_LIVE3: nb(NB_LIVE3, 1'b1, dbg_live3, S_LIVE4);
+		S_LIVE4: nb(NB_LIVE4, 1'b1, dbg_live4, S_IDLE);
 
 		// ---- RX
 		S_RXW: begin rxw_c <= n_rd[31:0]; st <= S_IDLE; end

@@ -366,7 +366,7 @@ int main(int argc, char **argv) {
 	bool rom_le = false;
 	unsigned ram_mb = 8;
 	uint64_t max_cycles = 50000000, fst_start = 0, fst_cycles = 1000000;
-	uint64_t pct_max = UINT64_MAX, status_every = 10000000, loop_window = 2000000;
+	uint64_t pct_from = 0, pct_max = UINT64_MAX, status_every = 10000000, loop_window = 2000000;
 	int64_t stop_pc = -1;
 	std::vector<std::pair<uint32_t, uint16_t>> patches;
 	std::vector<std::pair<uint64_t, uint8_t>> keys;
@@ -405,6 +405,7 @@ int main(int argc, char **argv) {
 		else if (a == "--log") log_path = next();
 		else if (a == "--pc-trace") pct_path = next();
 		else if (a == "--pc-trace-max") pct_max = strtoull(next(), nullptr, 0);
+		else if (a == "--pc-trace-from") pct_from = strtoull(next(), nullptr, 0);
 		else if (a == "--vram-trace") vrt_path = next();
 		else if (a == "--vram-trace-from") vrt_from = strtoull(next(), nullptr, 0);
 		else if (a == "--stop-pc") stop_pc = strtoll(next(), nullptr, 16);
@@ -636,7 +637,7 @@ int main(int argc, char **argv) {
 			dispatches++;
 			if (pc < win_lo) win_lo = pc;
 			if (pc > win_hi) win_hi = pc;
-			if (pct && pct_lines < pct_max) {
+			if (pct && pct_lines < pct_max && cycle >= pct_from) {
 				fprintf(pct, "%llu %08X %04X %04X\n", (unsigned long long)cycle, pc, CORE(ir), CORE(sr));
 				pct_lines++;
 			}

@@ -7,6 +7,7 @@
   +$0040  count of tape commands finished
   +$0048  live tape word (every 10 ms): state, SCSI bus lines, HPS request, position
   +$0050  live machine word: the MD LED code, the last device access
+  +$0058  the SPC's state;  +$0060  the CPU: {IR, SR, PC}
   +$0100  ring of the last 32 tape commands (slot = count mod 32)
 """
 import argparse
@@ -29,7 +30,7 @@ def main():
     a = ap.parse_args()
 
     # every 32-bit half we need, in one ssh call
-    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C] + [0x100 + 4 * i for i in range(64)]
+    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64] + [0x100 + 4 * i for i in range(64)]
     cmd = ' '.join(f'devmem {BASE + o:#x} 32;' for o in offs)
     out = subprocess.run(['ssh', '-i', a.key, '-o', 'BatchMode=yes', a.host, cmd],
                          capture_output=True, text=True, check=True).stdout.split()
@@ -48,6 +49,8 @@ def main():
     who = [n for b, n in ((4, 'tape'), (2, 'targets'), (1, 'SPC')) if ack & b]
     print(f'machine:  LED {live2 >> 56:02X}  last {KINDS[(live2 >> 48) & 7]} access {live2 & 0xFFFFFFFF:08X}'
           f'  ACK driven by [{" ".join(who) or "nobody"}]')
+    cpu = w64(0x60)
+    print(f'CPU:      PC {cpu & 0xFFFFFFFF:08X}  SR {(cpu >> 32) & 0xFFFF:04X}  IR {cpu >> 48:04X}')
     spc = w64(0x58)
     spc_lines = 'rst atn ack req sel bsy msg cd io'.split()
     own = [spc_lines[i] for i in range(9) if (spc >> 18) & (1 << (8 - i))]

@@ -96,7 +96,6 @@ module mb87030
 	output    [63:0] dbg,
 	// debug events: {F0, value written, PCTL, bus lines, state, time} for each SCMD
 	// write, {F1, new INTS, ...} for each INTS change; time in 256-clock units
-	output     [3:0] fifo_cnt,     // bytes in the data FIFO (the 98265A's packing registers)
 	output reg        dbg_ev_stb,
 	output reg [63:0] dbg_ev
 );
@@ -156,7 +155,6 @@ reg  [3:0] fcnt;
 wire [7:0] head  = fifo[rp];
 wire       fempty = (fcnt == 4'd0);
 wire       ffull  = (fcnt == 4'd8);
-assign     fifo_cnt = fcnt;
 
 // ---- 8 MHz chip-clock tick for the selection time-out ----
 reg [31:0] tacc;
