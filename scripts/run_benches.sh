@@ -13,6 +13,7 @@ VFLAGS="--binary --timing -Wno-fatal -Wno-WIDTH -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC
 BENCHES="
 ptm6840|iverilog|tb/tb_ptm6840.sv rtl/ptm6840.sv
 catseye|verilator|tb/tb_catseye.sv rtl/catseye.sv
+catseye_netbsd|verilator|tb/tb_catseye_netbsd.sv rtl/catseye.sv
 hp98620|iverilog|tb/tb_hp98620.sv rtl/hp98620.sv
 msm58321|iverilog|tb/tb_msm58321.sv rtl/msm58321.sv
 sn76494|iverilog|tb/tb_sn76494.sv rtl/sn76494.sv
@@ -20,6 +21,7 @@ uart8250|verilator|tb/tb_uart8250.sv rtl/uart8250.sv
 vram_ddr3|iverilog|tb/tb_vram_ddr3.sv rtl/vram_ddr3.sv
 ps2_hil_keymap|iverilog|tb/tb_ps2_hil_keymap.sv rtl/ps2_hil_keymap.sv
 scsi|verilator|tb/tb_scsi.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
+scsi_tape|verilator|tb/tb_scsi_tape.sv tb/tb_scsi.sv rtl/scsi/scsi_tape.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
 scsi_dma|verilator|tb/tb_scsi_dma.sv tb/tb_scsi.sv rtl/hp98265a.sv rtl/hp98620.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
 upi41_diff|verilator|tb/tb_upi41_diff.sv tb/upi41_ref.sv rtl/upi41.sv
 scanout|verilator|tb/tb_scanout.sv rtl/scanout.sv rtl/vram_ddr3.sv

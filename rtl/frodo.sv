@@ -35,6 +35,7 @@ module frodo
 (
 	input             clk,
 	input             reset,
+	input             sys_reset,   // power-on/OSD reset only (not the RESET instruction)
 
 	input             reg_cs,      // one word half
 	input             reg_we,
@@ -126,6 +127,30 @@ assign irq = |act;
 
 wire  [1:0] tsel   = r[1:0];                 // timer index for +A0/+A4/+A8
 wire        is_tmr = (r == 6'h28) || (r == 6'h29) || (r == 6'h2A);
+
+// Service switch.  The HP boot ROM reads IISR three times in its first
+// 100 ms (0x4A2, 0x5DC, 0x6D6) and, seeing the switch on, stops at LED FD;
+// the Domain monitor reads it once more at entry (0x32546, ~1.8 s later)
+// to pick service mode (the > prompt) over the self-test and autoboot.
+// The two are too close to flip the switch between them by hand, so the
+// first three reads after a reset always see it off.
+localparam [1:0] SVC_SKIP = 2'd3;
+reg   [1:0] svc_reads;
+reg         iisr_rd_q;                 // reg_cs lasts the whole access: count edges
+wire        iisr_rd = rd && r == 6'h30;
+wire        svc_on = service_sw && svc_reads == SVC_SKIP;
+// the boot ROM executes RESET (0x1504) after its three reads, so this
+// count survives the CPU's RESET instruction and clears on sys_reset only
+always @(posedge clk) begin
+	if (sys_reset) begin
+		svc_reads <= 2'd0;
+		iisr_rd_q <= 1'b0;
+	end
+	else begin
+		iisr_rd_q <= iisr_rd;
+		if (iisr_rd && !iisr_rd_q && svc_reads != SVC_SKIP) svc_reads <= svc_reads + 2'd1;
+	end
+end
 
 always @(posedge clk) begin
 	if (reset) begin
@@ -261,7 +286,7 @@ always @(*) begin
 	6'h2C: q = t_ps;
 	6'h2D: q = t_pc;
 	6'h2E: q = t_ov;
-	6'h30: q = {1'b1, 6'b000000, !service_sw};   // +C0 IISR
+	6'h30: q = {1'b1, 6'b000000, !svc_on};       // +C0 IISR
 	6'h31: q = ipr;
 	6'h32: q = ielr;
 	6'h33: q = pioc;

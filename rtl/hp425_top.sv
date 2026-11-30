@@ -99,18 +99,18 @@ module hp425_top
 
 	// SCSI targets: disks on IDs 0 and 1, CD-ROM on ID 2 (MiSTer hps_io
 	// block interface, WIDE), packed {CD, disk 1, disk 0}
-	input       [2:0] img_mounted,
+	input       [3:0] img_mounted,
 	input      [63:0] img_size,
 	input             img_readonly,
-	output     [95:0] sd_lba,
-	output     [17:0] sd_blk_cnt,
-	output      [2:0] sd_rd,
-	output      [2:0] sd_wr,
-	input       [2:0] sd_ack,
+	output    [127:0] sd_lba,
+	output     [23:0] sd_blk_cnt,
+	output      [3:0] sd_rd,
+	output      [3:0] sd_wr,
+	input       [3:0] sd_ack,
 	input      [12:0] sd_buff_addr,
 	input      [15:0] sd_buff_dout,
 	input             sd_buff_wr,
-	output     [47:0] sd_buff_din,
+	output     [63:0] sd_buff_din,
 
 	// 98644 serial port
 	output            uart_txd,
@@ -591,6 +591,7 @@ wire        frodo_irq;
 frodo frodo (
 	.clk(clk),
 	.reset(dio_reset),
+	.sys_reset(reset),
 	.reg_cs(io16_cs && svc_dev == DEV_FRODO),
 	.reg_we(svc_write),
 	.reg_off(io16_addr[7:1]),

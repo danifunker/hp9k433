@@ -14,6 +14,8 @@
 //   --eeprom-out FILE  write the EEPROM back at the end if the CPU changed it
 //   --model N          $5F400E model ID (default 4 = 433t; 5 = 425t)
 //   --service-sw       the FRODO service switch is on
+//   --service-sw-at CYC  turn the service switch on at clock CYC (after the HP
+//                      boot ROM has handed over to the Domain monitor)
 //   --apci-in N:TEXT   bytes into FRODO UART N (0 = Domain keyboard, 1 = console)
 //                      from clock 10M on, one byte every 40k clocks; \n = CR
 //   --hil-rom FILE     8042 firmware 1820-4784 (2 KB); absent = the 8042 runs NOPs
@@ -21,6 +23,9 @@
 //   --mlc-trace FILE   HIL link controller writes, reads and loop frames
 //   --disk0 FILE / --disk1 FILE   SCSI disk images (IDs 0 / 1); writes go back to the file
 //   --cd FILE          CD-ROM image on ID 2: flat 2048-byte sectors (an .iso), read-only
+//   --tape FILE        cartridge tape on ID 3: a cptape .ct image, read-only
+//   --hps-chunk-lat CYC  extra read latency whenever a read leaves Main's
+//                      32-block buffer (its SD card refill), e.g. 100000
 //   --key CYC:CODE     at clock CYC send HIL keycode CODE (hex; bit 0 = release); repeatable
 //   --dkey CYC:CODE    at clock CYC a PS/2 event into the Domain keyboard (APCI0):
 //                      CODE hex, 0x100 = E0 prefix, 0x800 = release; repeatable
@@ -198,23 +203,33 @@ struct Disk {
 	FILE *f = nullptr;
 	uint64_t size = 0;
 };
-static Disk disks[3];
+static Disk disks[4];
 static int blk_disk = -1;            // disk being served
 static int blk_phase = 0;            // 0 idle, 1 latency, 2 streaming, 3 done
 static int blk_wait = 0, blk_word = 0, blk_words = 256;
 static bool blk_write = false;
 static uint8_t blk_buf[16384];       // up to 32 blocks per request (sd_blk_cnt)
+// Main serves reads from a 16 KB (32-block) buffer per disk and refills it
+// (an SD card read) when a request leaves it: --hps-chunk-lat adds that delay
+static int hps_chunk_lat = 0;
+static int64_t hps_chunk_base[4] = {-1, -1, -1, -1};
 
 static void disk_service() {
 	top->sd_buff_wr = 0;
 	switch (blk_phase) {
 	case 0:
-		for (int d = 0; d < 3; d++) {
+		for (int d = 0; d < 4; d++) {
 			bool rd = (top->sd_rd >> d) & 1, wr = (top->sd_wr >> d) & 1;
 			if (!rd && !wr) continue;
 			int n = ((top->sd_blk_cnt >> (6 * d)) & 0x3F) + 1;
 			blk_disk = d; blk_write = wr; blk_wait = 64; blk_phase = 1; blk_word = 0; blk_words = 256 * n;
 			uint32_t lba = top->sd_lba[d];
+			if (hps_chunk_lat && !wr) {
+				if (hps_chunk_base[d] < 0 || lba < hps_chunk_base[d] || lba + n > hps_chunk_base[d] + 32) {
+					blk_wait += hps_chunk_lat;
+					hps_chunk_base[d] = lba;
+				}
+			}
 			printf("[DISK%d] %s lba %u x%d @%llu\n", d, wr ? "write" : "read", lba, n, (unsigned long long)cycle);
 			memset(blk_buf, 0, 512 * n);
 			if (disks[d].f) {
@@ -342,7 +357,7 @@ int main(int argc, char **argv) {
 	const char *pct_path = nullptr, *fst_path = nullptr, *snap_path = nullptr, *vrt_path = nullptr;
 	uint64_t vrt_from = 0;
 	const char *hil_path = nullptr, *hilt_path = nullptr, *mlct_path = nullptr;
-	const char *disk_path[3] = {nullptr, nullptr, nullptr};
+	const char *disk_path[4] = {nullptr, nullptr, nullptr, nullptr};
 	uint64_t snap_every = 0;
 	bool rom_le = false;
 	unsigned ram_mb = 8;
@@ -358,6 +373,7 @@ int main(int argc, char **argv) {
 	const char *ee_path = nullptr, *ee_out = nullptr;
 	unsigned model = 4;
 	bool service_sw = false;
+	uint64_t service_sw_at = 0;
 	std::string apci_in[4];
 
 	for (int i = 1; i < argc; i++) {
@@ -375,6 +391,8 @@ int main(int argc, char **argv) {
 		else if (a == "--disk0") disk_path[0] = next();
 		else if (a == "--disk1") disk_path[1] = next();
 		else if (a == "--cd") disk_path[2] = next();
+		else if (a == "--tape") disk_path[3] = next();
+		else if (a == "--hps-chunk-lat") hps_chunk_lat = (int)strtol(next(), nullptr, 0);
 		else if (a == "--ram-mb") ram_mb = strtoul(next(), nullptr, 0);
 		else if (a == "--cycles") max_cycles = strtoull(next(), nullptr, 0);
 		else if (a == "--log") log_path = next();
@@ -399,6 +417,7 @@ int main(int argc, char **argv) {
 		else if (a == "--eeprom-out") ee_out = next();
 		else if (a == "--model") model = strtoul(next(), nullptr, 0);
 		else if (a == "--service-sw") service_sw = true;
+		else if (a == "--service-sw-at") service_sw_at = strtoull(next(), nullptr, 0);
 		else if (a == "--apci-in") {
 			const char *v = next();
 			if (v[0] < '0' || v[0] > '3' || v[1] != ':') { fprintf(stderr, "--apci-in N:TEXT\n"); return 2; }
@@ -451,9 +470,9 @@ int main(int argc, char **argv) {
 	ram_base = (uint32_t)(0x100000000ull - ((uint64_t)ram_mb << 20));
 	unsigned lg = __builtin_ctz(ram_mb);
 
-	for (int d = 0; d < 3; d++) {
+	for (int d = 0; d < 4; d++) {
 		if (!disk_path[d]) continue;
-		disks[d].f = fopen(disk_path[d], d == 2 ? "rb" : "r+b");
+		disks[d].f = fopen(disk_path[d], d >= 2 ? "rb" : "r+b");
 		if (!disks[d].f) { perror(disk_path[d]); return 1; }
 		fseeko(disks[d].f, 0, SEEK_END);
 		disks[d].size = ftello(disks[d].f);
@@ -526,9 +545,10 @@ int main(int argc, char **argv) {
 		if (cycle == reset_clks + 16) top->rtc_set[2] = 1;     // bit 64: "RTC updated"
 		// mount the images: a one-clock pulse per disk with its size
 		top->img_mounted = 0;
-		for (int d = 0; d < 3; d++)
+		for (int d = 0; d < 4; d++)
 			if (disks[d].f && cycle == reset_clks + 20 + d) { top->img_mounted = 1 << d; top->img_size = disks[d].size; }
 		top->dkbd_en = dkbd;
+		if (service_sw_at && cycle == service_sw_at) { top->service_sw = 1; printf("[SVC] service switch on @%llu\n", (unsigned long long)cycle); }
 		top->dkbd_key_stb = 0;
 		for (auto &k : dkeys)
 			if (k.first == cycle) {

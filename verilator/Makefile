@@ -42,6 +42,7 @@ V_SRC = \
 	$(RTL)/apollo_kbd.sv \
 	$(RTL)/scsi/mb87030.sv \
 	$(RTL)/scsi/scsi_target.sv \
+	$(RTL)/scsi/scsi_tape.sv \
 	$(RTL)/cpu/hp_ap040.v \
 	$(RTL)/cpu/dpram.v \
 	$(AP)/ap040_bus32_adapter.v \

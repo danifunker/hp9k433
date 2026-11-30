@@ -82,6 +82,9 @@ localparam CONF_STR = {
 	"SC0,IMGHDVRAW,Pri. disk (ID 0);",
 	"SC1,IMGHDVRAW,Disk (ID 1);",
 	"SC2,ISOCUECHD,CD-ROM (ID 2);",
+	// read-only cartridge tape: a cptape .ct image (512-byte blocks,
+	// DE AF FA ED blocks are filemarks), e.g. the SR10.4 install tapes
+	"SC3,CT RAW,Tape (ID 3);",
 	"F0,ROM,Load ROM;",
 	"-;",
 	// index 0 of each option is its default (status 0 with no saved .CFG);
@@ -111,8 +114,9 @@ localparam CONF_STR = {
 	"P3O[21:20],Keyboard,Auto,HP-HIL,Domain;",
 
 	"P5O[5],Fast boot,Yes,No;",
-	// FRODO IISR bit 0: held on through a reset, the boot ROM and the Domain
-	// monitor stop in their service modes
+	// FRODO IISR bit 0.  The HP boot ROM's three early reads always see it
+	// off (rtl/frodo.sv), so On + reset in Domain mode stops the Domain
+	// monitor at its > prompt instead of self-testing and autobooting
 	"P5O[9],Service switch,Off,On;",
 
 	// config version: 1 when RAM became 32 MB and Fast boot Yes by default;
@@ -136,30 +140,33 @@ wire  [15:0] ioctl_dout;
 reg         ioctl_wait = 0;
 
 // SCSI: S0/S1 disks (IDs 0/1), S2 CD-ROM (ID 2)
-wire  [2:0] img_mounted;
+wire  [3:0] img_mounted;
 wire        img_readonly;
 wire [63:0] img_size;
-wire [31:0] sd_lba[3];
-wire  [5:0] sd_blk_cnt[3];
-wire  [2:0] sd_rd, sd_wr, sd_ack;
+wire [31:0] sd_lba[4];
+wire  [5:0] sd_blk_cnt[4];
+wire  [3:0] sd_rd, sd_wr, sd_ack;
 wire [12:0] sd_buff_addr;
 wire [15:0] sd_buff_dout;
-wire [15:0] sd_buff_din[3];
+wire [15:0] sd_buff_din[4];
 wire        sd_buff_wr;
-wire [95:0] m_sd_lba;
-wire [17:0] m_sd_blk_cnt;
-wire [47:0] m_sd_buff_din;
+wire [127:0] m_sd_lba;
+wire [23:0] m_sd_blk_cnt;
+wire [63:0] m_sd_buff_din;
 assign sd_lba[0] = m_sd_lba[31:0];
 assign sd_lba[1] = m_sd_lba[63:32];
 assign sd_lba[2] = m_sd_lba[95:64];
+assign sd_lba[3] = m_sd_lba[127:96];
 assign sd_blk_cnt[0] = m_sd_blk_cnt[5:0];
 assign sd_blk_cnt[1] = m_sd_blk_cnt[11:6];
 assign sd_blk_cnt[2] = m_sd_blk_cnt[17:12];
+assign sd_blk_cnt[3] = m_sd_blk_cnt[23:18];
 assign sd_buff_din[0] = m_sd_buff_din[15:0];
 assign sd_buff_din[1] = m_sd_buff_din[31:16];
 assign sd_buff_din[2] = m_sd_buff_din[47:32];
+assign sd_buff_din[3] = m_sd_buff_din[63:48];
 
-hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(3), .BLKSZ(2)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(4), .BLKSZ(2)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),

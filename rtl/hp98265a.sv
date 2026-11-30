@@ -1,6 +1,7 @@
 //============================================================================
 //  hp98265a — HP 98265A SCSI interface (select code 14, $6E0000) with its
-//  MB87030 SPC, two SCSI disks (IDs 0 and 1) and a CD-ROM (ID 2) on the
+//  MB87030 SPC, two SCSI disks (IDs 0 and 1), a CD-ROM (ID 2) and a tape
+//  (ID 3, rtl/scsi/scsi_tape.sv, read-only .ct images) on the
 //  card's bus, the three served by one shared target engine.
 //  Card registers from MAME bus/hp_dio/hp98265a.cpp; the SPC and the disks
 //  are rtl/scsi/ (mb87030.sv, scsi_target.sv; docs/reference/scsi.md).
@@ -17,7 +18,7 @@
 //  that is not enabled is ignored (reads $FF).
 //
 //  Targets: MiSTer hps_io block interface (WIDE, 512-byte blocks), one slot
-//  per ID, packed {CD (ID 2), disk 1, disk 0}.  The CD reads flat 2048-byte
+//  per ID, packed {tape (ID 3), CD (ID 2), disk 1, disk 0}.  The CD reads flat 2048-byte
 //  sectors (Main presents CUE/CHD that way) at 512 or 2048-byte logical
 //  blocks.
 //============================================================================
@@ -42,18 +43,18 @@ module hp98265a
 	input       [7:0] dack_wdata,
 	output      [7:0] dack_rdata,
 
-	input       [2:0] img_mounted,
+	input       [3:0] img_mounted,
 	input      [63:0] img_size,           // shared (sampled on each one's mount pulse)
 	input             img_readonly,
-	output     [95:0] sd_lba,             // {CD, disk 1, disk 0}
-	output     [17:0] sd_blk_cnt,         // {CD, disk 1, disk 0}: blocks - 1
-	output      [2:0] sd_rd,
-	output      [2:0] sd_wr,
-	input       [2:0] sd_ack,
+	output    [127:0] sd_lba,             // {tape, CD, disk 1, disk 0}
+	output     [23:0] sd_blk_cnt,         // {tape, CD, disk 1, disk 0}: blocks - 1
+	output      [3:0] sd_rd,
+	output      [3:0] sd_wr,
+	input       [3:0] sd_ack,
 	input      [12:0] sd_buff_addr,
 	input      [15:0] sd_buff_dout,
 	input             sd_buff_wr,
-	output     [47:0] sd_buff_din         // {CD, disk 1, disk 0}
+	output     [63:0] sd_buff_din         // {tape, CD, disk 1, disk 0}
 );
 
 reg  [7:0] control;
@@ -66,10 +67,10 @@ wire       spc_irq, spc_dreq;
 wire [7:0] spc_dack_dout;
 
 // ---- the SCSI bus: the SPC and the targets, wired-OR ----
-wire [7:0] d_spc, d_tgt;
-wire [8:0] c_spc, c_tgt;                   // {rst, atn, sel, bsy, ack, req, msg, cd, io}
-wire [7:0] bus_d = d_spc | d_tgt;
-wire [8:0] bus_c = c_spc | c_tgt;
+wire [7:0] d_spc, d_tgt, d_tape;
+wire [8:0] c_spc, c_tgt, c_tape;           // {rst, atn, sel, bsy, ack, req, msg, cd, io}
+wire [7:0] bus_d = d_spc | d_tgt | d_tape;
+wire [8:0] bus_c = c_spc | c_tgt | c_tape;
 
 wire       de_ok = dack_ch ? control[1] : control[0];
 
@@ -108,18 +109,42 @@ scsi_target #(.UNITS(3), .CDROM(3'b100)) targets (
 	.scsi_data_i(bus_d),
 	.scsi_rst_i(bus_c[8]), .scsi_atn_i(bus_c[7]), .scsi_sel_i(bus_c[6]), .scsi_bsy_i(bus_c[5]),
 	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0]),
-	.img_mounted(img_mounted),
+	.img_mounted(img_mounted[2:0]),
 	.img_size(img_size),
 	.img_readonly(img_readonly),
-	.sd_lba(sd_lba),
-	.sd_blk_cnt(sd_blk_cnt),
-	.sd_rd(sd_rd),
-	.sd_wr(sd_wr),
-	.sd_ack(sd_ack),
+	.sd_lba(sd_lba[95:0]),
+	.sd_blk_cnt(sd_blk_cnt[17:0]),
+	.sd_rd(sd_rd[2:0]),
+	.sd_wr(sd_wr[2:0]),
+	.sd_ack(sd_ack[2:0]),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr),                // qualified inside by the connected unit's sd_ack
-	.sd_buff_din(sd_buff_din)
+	.sd_buff_din(sd_buff_din[47:0])
+);
+
+// ID 3: the tape (slot 3)
+scsi_tape #(.ID(3'd3)) tape (
+	.clk(clk),
+	.reset(reset),
+	.scsi_data_o(d_tape),
+	.scsi_rst_o(c_tape[8]), .scsi_atn_o(c_tape[7]), .scsi_sel_o(c_tape[6]), .scsi_bsy_o(c_tape[5]),
+	.scsi_ack_o(c_tape[4]), .scsi_req_o(c_tape[3]), .scsi_msg_o(c_tape[2]), .scsi_cd_o(c_tape[1]), .scsi_io_o(c_tape[0]),
+	.scsi_data_i(bus_d),
+	.scsi_rst_i(bus_c[8]), .scsi_atn_i(bus_c[7]), .scsi_sel_i(bus_c[6]), .scsi_bsy_i(bus_c[5]),
+	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0]),
+	.img_mounted(img_mounted[3]),
+	.img_size(img_size),
+	.img_readonly(img_readonly),
+	.sd_lba(sd_lba[127:96]),
+	.sd_blk_cnt(sd_blk_cnt[23:18]),
+	.sd_rd(sd_rd[3]),
+	.sd_wr(sd_wr[3]),
+	.sd_ack(sd_ack[3]),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_wr(sd_buff_wr),
+	.sd_buff_din(sd_buff_din[63:48])
 );
 
 assign irq        = control[7] && spc_irq;
