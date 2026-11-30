@@ -187,8 +187,12 @@ always @(posedge clk) begin
 				if (reg_din[15]) arm(1'b1, reg_din);
 			end
 			10'h014: begin
-				if (reg_din[4]) armed[0] <= 1'b0;
-				if (reg_din[5]) armed[1] <= 1'b0;
+				// channel reset: disarms and drops its interrupt (MAME only
+				// disarms).  The Domain driver (SR10.4 calendar, 0xFFC0E728)
+				// resets the channel after each SCSI transfer; a count that ran
+				// out (IE set) otherwise interrupts forever
+				if (reg_din[4]) begin armed[0] <= 1'b0; irq[0] <= 1'b0; end
+				if (reg_din[5]) begin armed[1] <= 1'b0; irq[1] <= 1'b0; end
 			end
 			default: ;
 			endcase
