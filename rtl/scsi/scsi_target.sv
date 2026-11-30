@@ -21,7 +21,8 @@
 //
 //  Commands: TEST UNIT READY, REZERO, REQUEST SENSE, FORMAT UNIT (no-op),
 //  READ(6/10), WRITE(6/10), SEEK(6/10), INQUIRY, MODE SELECT(6) (data
-//  taken and dropped), RESERVE, RELEASE, MODE SENSE(6) (pages 3, 4, 0x3F),
+//  taken and dropped), RESERVE, RELEASE, MODE SENSE(6) (pages 1, 3, 4, 0x3F;
+//  page 4 in its 18-byte CCS form, which the Domain/OS driver insists on),
 //  START STOP UNIT, SEND DIAGNOSTIC (parameter data dropped), PREVENT ALLOW,
 //  READ CAPACITY, VERIFY(10), SYNCHRONIZE CACHE: all GOOD where they apply.
 //  Anything else: CHECK CONDITION, ILLEGAL REQUEST / invalid opcode.  With
@@ -208,7 +209,7 @@ reg  [3:0] so_key;                        // what REQUEST SENSE is sending
 reg  [7:0] so_asc;
 reg  [2:0] kind;
 reg        inq_bad;                       // INQUIRY for a LUN we do not have
-reg        ms_dbd, ms_p3, ms_p4, ms_chg;
+reg        ms_dbd, ms_p1, ms_p3, ms_p4, ms_chg;
 reg  [7:0] ms_base, ms_total;
 reg [15:0] xlen, pos;
 reg [31:0] lba;
@@ -269,6 +270,7 @@ wire       c_range  = ({1'b0, c_lba} + {16'd0, c_n}) > {1'b0, cblocks};
 wire [31:0] h_lba   = big ? {c_lba[29:0], 2'b00} : c_lba;       // in 512-byte host blocks
 wire [18:0] h_n     = big ? {c_n, 2'b00} : {2'b00, c_n};
 wire [5:0] ms_page  = cdb[2][5:0];
+wire       ms_want1 = !is_cd && ((ms_page == 6'h01) || (ms_page == 6'h3F));
 wire       ms_want3 = !is_cd && ((ms_page == 6'h03) || (ms_page == 6'h3F));
 wire       ms_want4 = !is_cd && ((ms_page == 6'h04) || (ms_page == 6'h3F));
 wire [15:0] alloc10 = {cdb[7], cdb[8]};
@@ -276,7 +278,7 @@ wire       toc_msf  = cdb[1][1];
 wire       toc_lo   = (cdb[6] == 8'hAA);                       // lead-out only
 wire       toc_bad  = (cdb[6] > 8'd1) && !toc_lo;
 wire [7:0] ms_b     = cdb[1][3] ? 8'd4 : 8'd12;
-wire [7:0] ms_t     = ms_b + (ms_want3 ? 8'd24 : 8'd0) + (ms_want4 ? 8'd24 : 8'd0);
+wire [7:0] ms_t     = ms_b + (ms_want1 ? 8'd8 : 8'd0) + (ms_want3 ? 8'd24 : 8'd0) + (ms_want4 ? 8'd20 : 8'd0);
 
 function [4:0] cdb_len(input [2:0] grp);
 	case (grp)
@@ -315,11 +317,13 @@ wire [23:0] cyls     = {1'b0, blocks[31:9]};
 wire [223:0] inq_str = is_cd ? INQ_CD : INQ_DISK;
 reg  [7:0]  syn;
 reg  [7:0]  rel;
+reg  [7:0]  rel3;
 reg  [4:0]  rel4;
 always @(*) begin
 	syn  = 8'h00;
 	rel  = pos[7:0] - ms_base;
-	rel4 = rel[4:0] - (ms_p3 ? 5'd24 : 5'd0);
+	rel3 = rel - (ms_p1 ? 8'd8 : 8'd0);
+	rel4 = rel3[4:0] - (ms_p3 ? 5'd24 : 5'd0);
 	case (kind)
 	K_INQ:
 		case (pos[5:0])
@@ -394,8 +398,17 @@ always @(*) begin
 			4'd10: syn = blen_hi;                // 512 or 2048
 			default: ;
 			endcase
-		else if (ms_p3 && rel < 8'd24) begin    // format device page
-			case (rel[4:0])
+		else if (ms_p1 && rel < 8'd8) begin     // read-write error recovery page
+			case (rel[2:0])
+			3'd0:  syn = 8'h01;
+			3'd1:  syn = 8'h06;
+			3'd2:  syn = ms_chg ? 8'h00 : 8'h26;   // TB, PER, DTE: what Domain/OS sets and checks
+			3'd3:  syn = ms_chg ? 8'h00 : 8'h08;   // retry count
+			default: ;
+			endcase
+		end
+		else if (ms_p3 && rel3 < 8'd24) begin   // format device page
+			case (rel3[4:0])
 			5'd0:  syn = 8'h03;
 			5'd1:  syn = 8'h16;
 			5'd3:  syn = ms_chg ? 8'h00 : HEADS;   // tracks per zone
@@ -408,13 +421,11 @@ always @(*) begin
 		else if (ms_p4) begin                   // rigid disk geometry page
 			case (rel4)
 			5'd0:  syn = 8'h04;
-			5'd1:  syn = 8'h16;
+			5'd1:  syn = 8'h12;
 			5'd2:  syn = ms_chg ? 8'h00 : cyls[23:16];
 			5'd3:  syn = ms_chg ? 8'h00 : cyls[15:8];
 			5'd4:  syn = ms_chg ? 8'h00 : cyls[7:0];
 			5'd5:  syn = ms_chg ? 8'h00 : HEADS;
-			5'd20: syn = ms_chg ? 8'h00 : 8'h0E;   // 3600 rpm
-			5'd21: syn = ms_chg ? 8'h00 : 8'h10;
 			default: ;
 			endcase
 		end
@@ -528,6 +539,7 @@ always @(posedge clk) begin
 			nblk      <= h_n;
 			inq_bad   <= bad_lun;
 			ms_dbd    <= cdb[1][3];
+			ms_p1     <= ms_want1;
 			ms_p3     <= ms_want3;
 			ms_p4     <= ms_want4;
 			ms_chg    <= (cdb[2][7:6] == 2'b01);

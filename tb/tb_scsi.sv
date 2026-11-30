@@ -778,8 +778,8 @@ initial begin
 	set_cdb6(8'h1A, 0, 8'h3F, 0, 255, 0);
 	run_cmd(0, 1, 1, 6, 0, 255, 0, st);
 	chk(st == 8'h00, "MODE SENSE status");
-	chk(last_in == 60 && dbuf[0] == 8'd59 && dbuf[3] == 8'd8, $sformatf("MODE SENSE length %0d hdr %02x", last_in, dbuf[0]));
-	chk(dbuf[12] == 8'h03 && dbuf[13] == 8'h16 && dbuf[36] == 8'h04 && dbuf[37] == 8'h16, "MODE SENSE pages");
+	chk(last_in == 64 && dbuf[0] == 8'd63 && dbuf[3] == 8'd8, $sformatf("MODE SENSE length %0d hdr %02x", last_in, dbuf[0]));
+	chk(dbuf[12] == 8'h01 && dbuf[13] == 8'h06 && dbuf[20] == 8'h03 && dbuf[21] == 8'h16 && dbuf[44] == 8'h04 && dbuf[45] == 8'h12, "MODE SENSE pages");
 	chk({dbuf[9], dbuf[10], dbuf[11]} == 512, "MODE SENSE block length");
 	$display("MODE SENSE ok");
 
