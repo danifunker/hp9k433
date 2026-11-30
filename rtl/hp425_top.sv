@@ -459,6 +459,12 @@ always @(*) begin
 		else
 			d_region = R_STUB;
 	end
+	else if (s_la[31:24] == 8'h30) begin
+		// ISA (AT bus) window of the 4xx "t" models' option slot, empty
+		// here: no bus error, reads float high. Domain/OS reads its
+		// token-ring card's ID at $30064000 unguarded on system IDs 4/5.
+		d_region = R_STUB; d_stub = 32'hFFFF_FFFF;
+	end
 end
 
 //----------------------------------------------------------------------------
