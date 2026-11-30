@@ -29,7 +29,7 @@ def main():
     a = ap.parse_args()
 
     # every 32-bit half we need, in one ssh call
-    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54] + [0x100 + 4 * i for i in range(64)]
+    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C] + [0x100 + 4 * i for i in range(64)]
     cmd = ' '.join(f'devmem {BASE + o:#x} 32;' for o in offs)
     out = subprocess.run(['ssh', '-i', a.key, '-o', 'BatchMode=yes', a.host, cmd],
                          capture_output=True, text=True, check=True).stdout.split()
@@ -44,7 +44,18 @@ def main():
     on = [lines[i] for i in range(9) if bus & (1 << (8 - i))]
     print(f'tape now: state {live >> 59:2d}  bus [{" ".join(on) or "free"}]  sd_rd {(live >> 49) & 1}'
           f'  sd_ack {(live >> 48) & 1}  mounted {(live >> 47) & 1}  pos {live & 0xFFFFFFFF}')
-    print(f'machine:  LED {live2 >> 56:02X}  last {KINDS[(live2 >> 48) & 7]} access {live2 & 0xFFFFFFFF:08X}')
+    ack = (live2 >> 51) & 7
+    who = [n for b, n in ((4, 'tape'), (2, 'targets'), (1, 'SPC')) if ack & b]
+    print(f'machine:  LED {live2 >> 56:02X}  last {KINDS[(live2 >> 48) & 7]} access {live2 & 0xFFFFFFFF:08X}'
+          f'  ACK driven by [{" ".join(who) or "nobody"}]')
+    spc = w64(0x58)
+    spc_lines = 'rst atn ack req sel bsy msg cd io'.split()
+    own = [spc_lines[i] for i in range(9) if (spc >> 18) & (1 << (8 - i))]
+    seen = [spc_lines[i] for i in range(9) if (spc >> 9) & (1 << (8 - i))]
+    flags = [n for b, n in ((34, 'conn'), (33, 'busy'), (32, 'xfer'), (31, 'dma'), (30, 'dreq'), (29, 'atn'))
+             if (spc >> b) & 1]
+    print(f'SPC:      state {spc >> 59:2d}  INTS {(spc >> 51) & 0xFF:02X}  SCMD {(spc >> 43) & 0xFF:02X}'
+          f'  PCTL {(spc >> 35) & 0xFF:02X}  [{" ".join(flags)}]  drives [{" ".join(own)}]  sees [{" ".join(seen)}]')
     first = max(0, n - min(a.n, 32))
     for i in range(first, n):
         e = w64(0x100 + 8 * (i % 32))

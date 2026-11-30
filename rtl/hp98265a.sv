@@ -58,7 +58,9 @@ module hp98265a
 
 	output            tape_dbg_ev_stb,    // debug: see rtl/scsi/scsi_tape.sv
 	output     [63:0] tape_dbg_ev,
-	output     [63:0] tape_dbg_live
+	output     [63:0] tape_dbg_live,
+	output     [63:0] spc_dbg,            // debug: rtl/scsi/mb87030.sv dbg
+	output      [2:0] ack_src             // debug: who drives ACK {tape, targets, SPC}
 );
 
 reg  [7:0] control;
@@ -100,8 +102,10 @@ mb87030 spc (
 	.scsi_ack_o(c_spc[4]), .scsi_req_o(c_spc[3]), .scsi_msg_o(c_spc[2]), .scsi_cd_o(c_spc[1]), .scsi_io_o(c_spc[0]),
 	.scsi_data_i(bus_d),
 	.scsi_rst_i(bus_c[8]), .scsi_atn_i(bus_c[7]), .scsi_sel_i(bus_c[6]), .scsi_bsy_i(bus_c[5]),
-	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0])
+	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0]),
+	.dbg(spc_dbg)
 );
+assign ack_src = {c_tape[4], c_tgt[4], c_spc[4]};
 
 // IDs 0-2 behind one shared target engine; ID 2 is the CD-ROM
 scsi_target #(.UNITS(3), .CDROM(3'b100)) targets (

@@ -179,7 +179,8 @@ module hp425_top
 	output            dbg_ev_stb,     // a tape command finished
 	output     [63:0] dbg_ev,
 	output     [63:0] dbg_live,       // the tape's state
-	output     [63:0] dbg_live2       // {led, kind, 0, last device address}
+	output     [63:0] dbg_live2,      // {led, 0, ACK from {tape, targets, SPC}, kind, 0, last device address}
+	output     [63:0] dbg_live3       // the SPC (rtl/scsi/mb87030.sv dbg)
 );
 
 localparam EV_BERR = 3'd0;
@@ -722,10 +723,13 @@ hp98265a scsi (
 	.sd_buff_din(sd_buff_din),
 	.tape_dbg_ev_stb(dbg_ev_stb),
 	.tape_dbg_ev(dbg_ev),
-	.tape_dbg_live(dbg_live)
+	.tape_dbg_live(dbg_live),
+	.spc_dbg(dbg_live3),
+	.ack_src(dbg_ack_src)
 );
 
 // the last LED code and device access, from the trace port
+wire [2:0] dbg_ack_src;
 reg  [7:0] dbg_led;
 reg  [2:0] dbg_kind;
 reg [31:0] dbg_addr;
@@ -733,7 +737,7 @@ always @(posedge clk) if (ev_stb) begin
 	if (ev_kind == EV_LED) dbg_led <= ev_data[7:0];
 	else begin dbg_kind <= ev_kind; dbg_addr <= ev_addr; end
 end
-assign dbg_live2 = {dbg_led, 5'd0, dbg_kind, 16'd0, dbg_addr};
+assign dbg_live2 = {dbg_led, 2'd0, dbg_ack_src, dbg_kind, 16'd0, dbg_addr};
 
 hp98620 dma (
 	.clk(clk),

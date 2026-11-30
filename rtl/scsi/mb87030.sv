@@ -90,7 +90,10 @@ module mb87030
 	output           scsi_req_o, scsi_msg_o, scsi_cd_o, scsi_io_o,
 	input      [7:0] scsi_data_i,
 	input            scsi_bsy_i, scsi_sel_i, scsi_atn_i, scsi_ack_i, scsi_rst_i,
-	input            scsi_req_i, scsi_msg_i, scsi_cd_i, scsi_io_i
+	input            scsi_req_i, scsi_msg_i, scsi_cd_i, scsi_io_i,
+
+	// debug: {state, INTS, SCMD, PCTL, init_conn, busy, xfer_ip, dma, dreq_en, send_atn, 0, our lines, bus lines, 0}
+	output    [63:0] dbg
 );
 
 // ---- control line bits (MAME nscsi S_* order) ----
@@ -179,6 +182,8 @@ assign {scsi_rst_o, scsi_atn_o, scsi_ack_o, scsi_req_o, scsi_sel_o,
 assign scsi_data_o = (scsi_io_i && !bctl[0]) ? 8'h00 : odata;
 
 assign irq = sctl[0] && (ints != 8'h00);
+assign dbg = {state, ints, scmd, pctl, init_conn, spc_busy, xfer_ip, dma_xfer, dreq_en, send_atn,
+              2'd0, bctl, bus_ctl, 9'd0};
 
 // selection time-out in chip clocks: ((TC & ~0xFF) + 15) * 2
 // (SIM_FAST_SELTO, the full-system sim only: 1/64 of that, so the boot
