@@ -164,6 +164,15 @@ initial begin
 	run(8'h1A, 0, 0, 0, 8'd12, 0, s);
 	chk(s == 0 && din[2][7] && din[3] == 8 && {din[9], din[10], din[11]} == 24'd512, "MODE SENSE: write-protected, 512");
 
+	// the QIC block address: SEEK BLOCK 5, REQUEST BLOCK ADDRESS, back to 0
+	run(8'h0C, 0, 0, 0, 8'd5, 0, s);
+	chk(s == 0, "SEEK BLOCK 5");
+	run(8'h02, 0, 0, 0, 8'd3, 0, s);
+	chk(s == 0 && nin == 3 && {din[0], din[1], din[2]} == 24'd5, "REQUEST BLOCK ADDRESS 5");
+	run(8'h0C, 0, 0, 0, 0, 0, s);
+	run(8'h02, 0, 0, 0, 8'd3, 0, s);
+	chk(s == 0 && nin == 3 && {din[0], din[1], din[2]} == 24'd0, "REQUEST BLOCK ADDRESS 0");
+
 	run(8'h1B, 0, 0, 0, 8'h01, 0, s);
 	chk(s == 0, "LOAD");
 

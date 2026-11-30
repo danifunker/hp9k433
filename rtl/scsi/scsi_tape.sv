@@ -16,6 +16,10 @@
 //  Commands:
 //    00 TEST UNIT READY         GOOD, or NOT READY with no image
 //    01 REWIND                  position 0
+//    02 REQUEST BLOCK ADDRESS   the QIC drives' position, 3 bytes (the block
+//                               number in the image, filemark blocks included);
+//    0C SEEK BLOCK              goes to one.  The Domain/OS kernel asks for
+//                               the address when it acquires the tape
 //    03 REQUEST SENSE           extended sense (70h): key, FM / EOM / ILI,
 //                               information = residue, ASC
 //    05 READ BLOCK LIMITS       max = min = 512
@@ -97,7 +101,7 @@ localparam [7:0] ASC_NONE = 8'h00, ASC_FM = 8'h00, ASC_BAD_OP = 8'h20, ASC_BAD_C
 localparam [223:0] INQ = "HP9K425 SCSI TAPE       1.0 ";
 
 // synthesized data-in
-localparam [1:0] K_INQ = 2'd0, K_SENSE = 2'd1, K_RBL = 2'd2, K_MSENSE = 2'd3;
+localparam [2:0] K_INQ = 3'd0, K_SENSE = 3'd1, K_RBL = 3'd2, K_MSENSE = 3'd3, K_RBA = 3'd4;
 
 localparam [4:0] S_IDLE = 5'd0,  S_SETTLE = 5'd1,  S_WSEL0 = 5'd2,  S_MSGO  = 5'd3,
                  S_CMD  = 5'd4,  S_EXEC   = 5'd5,  S_DIN   = 5'd6,  S_DOUT  = 5'd7,
@@ -152,7 +156,7 @@ reg  [3:0] so_key; reg [7:0] so_asc;        // the sense being reported
 reg        so_fm, so_eom, so_ili, so_valid;
 reg [31:0] so_info;
 
-reg  [1:0] kind;
+reg  [2:0] kind;
 reg  [7:0] xlen, xpos;                      // synthesized data in
 reg  [9:0] bpos;                            // byte within the block buffer
 reg  [9:0] blen;                            // bytes of this block to send
@@ -171,7 +175,7 @@ assign dbg_live = {st, scsi_rst_i, scsi_atn_i, scsi_sel_i, scsi_bsy_i, scsi_ack_
                    scsi_msg_i, scsi_cd_i, scsi_io_i, sd_rd, sd_ack, mounted, 15'd0, tpos};
 wire       bad_lun = ident && lun != 3'd0;
 
-function automatic [7:0] synth(input [1:0] k, input [7:0] i);
+function automatic [7:0] synth(input [2:0] k, input [7:0] i);
 	begin
 		synth = 8'h00;
 		case (k)
@@ -197,6 +201,13 @@ function automatic [7:0] synth(input [1:0] k, input [7:0] i);
 			8'd12: synth = so_asc;
 			8'd13: synth = (so_fm && so_key == SK_NONE) ? 8'h01 :        // filemark detected
 			               (so_eom && so_key == SK_BLANK) ? 8'h05 : 8'h00; // end of data
+			default: ;
+			endcase
+		K_RBA:                                   // the block address, 3 bytes
+			case (i)
+			8'd0: synth = tpos[23:16];
+			8'd1: synth = tpos[15:8];
+			8'd2: synth = tpos[7:0];
 			default: ;
 			endcase
 		K_RBL:
@@ -335,6 +346,11 @@ always @(posedge clk) begin
 			8'h00, 8'h16, 8'h17, 8'h1D, 8'h1E: ;            // TUR, RESERVE, RELEASE, SEND DIAG, PREVENT
 			8'h01: tpos <= 32'd0;                           // REWIND
 			8'h1B: if (cdb[4][0] || !cdb[4][1]) tpos <= 32'd0;  // LOAD (or UNLOAD: back to the start)
+			8'h02: begin                                    // REQUEST BLOCK ADDRESS (QIC)
+				kind <= K_RBA; xlen <= (cdb[4] == 8'd0 || cdb[4] > 8'd3) ? 8'd3 : cdb[4]; set_phase(3'b001); st <= S_DIN;
+			end
+			8'h0C:                                          // SEEK BLOCK (QIC): past the end goes to the end
+				tpos <= ({8'd0, cdb[2], cdb[3], cdb[4]} > blocks) ? blocks : {8'd0, cdb[2], cdb[3], cdb[4]};
 			8'h05: begin                                    // READ BLOCK LIMITS
 				kind <= K_RBL; xlen <= 8'd6; set_phase(3'b001); st <= S_DIN;
 			end
