@@ -68,11 +68,20 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
     - Calendar reads the system ID at 0x5F400E on start-up (0xFFC042C2): IDs 6, 7, 12, 13 set a flag at 0xFFC60588, IDs 8, 9 one at 0xFFC6058A. With neither set (IDs 4 and 5, the 433t and 425t), 0xFFC669DA takes the AT bus as present without probing (0xFFC66964) and sets 0xFFC6283A, so the drivers of bus type 3 run their init unguarded.
     - So on those models 0x30000000 is the ISA window of the option slot, and an empty slot does not bus-error. The core now answers 0x30000000-0x30FFFFFF with FF and takes writes. (The DN-style probe of 0x30000087 at 0xFFC66806 then reads FF and fails, as it should.)
     - **Board:** calendar runs through: no disk (`n`; the answers want lower case), time zone `est`, date and time set, "Done." and back to `>`.
+  - **invol (board .92):** `ex invol` loads (tape position about 40,000, six minutes). Its SCSI disk driver (0xFFC14900-0xFFC15E40 in the calendar image, the same code) needed two things from the disk, both in `scsi_target.sv`:
+    - **Mode pages (98342f2):** it reads page 4 into 20 bytes and rejects a page longer than 18 (status 80024, "Drive type -- 768 -- is unrecognized", "Unable to assign disk"), so page 4 is now the 18-byte CCS form. It also reads page 1 and wants TB, PER and DTE set (0x26) after its own MODE SELECT; page 1 now exists and reports them. The drive type is 0x700 + size / 10 MB, so 0x768 is right for the 1 GB image.
+    - **Badspot list:** option 1 on a blank image stops with "Could not read badspot list to save it from corruption during format", status 210005. That is not a SCSI failure: invol (0xFFC6A6A6 in its image) looks for a badspot list already on the disk, a block starting with FFDFC625, and a blank image has none. Run option 7 (initialise the physical badspot list) first, then option 1 and answer `y` to "Use pre-recorded badspot info?". Option `1 -f` skips the save but still asks for the list.
+    - READ DEFECT DATA(10) (4de0d69, an empty list) was added while chasing this; invol does not need it.
+    - **Done on the board (2026-11-30):** option 7 on  (no badspots, "Formatting.", "Done."), option 1 (volume name , no verification, default file size, `all, mister`, pre-recorded badspot info : "Initialization complete."), option 8 (logical volume 1, default 1000 kB: "Done."). The image starts with the label `APOLLO MISTER`, drive type 0x768; a copy is on the SD card as `Domain-SR104.after-invol.img.gz`.
+    - invol's image: `scratch/invol_ffc04000.bin` (tape blocks 38600-40400 through `wbak_stream.py`, stream offset 0x27BCA, 0x95000 bytes); `IMG=scratch/invol_ffc04000.bin scratch/tools/caldis.sh ADDR` disassembles it.
+    - With those, option 1 sees 1,017,848 kB free on the 1 GB image.
+    - **Typing:** the first line a program reads after it starts is thrown away (answer twice), answers are lower case, and keys typed while a menu is still printing are lost: send one answer per prompt.
+  - **Sim shortcut limit:** started with `g` and no SYSBOOT hand-off, calendar now gets past ring0 but stops with Crash_Status 0011001F at 0xFFC74634 (a check on a caller-supplied value, 0xFFC58F08). The board, which boots it through SYSBOOT, does not.
   - **Sim shortcut:** `--load 330000000:FFC04000:../scratch/calendar_ffc04000.bin` and MD's `g 0ffc040fa` run calendar in ~20 min instead of a 35,000-block tape scan (keys: `scratch/cal_keys.txt`; the image comes from `tools/domain/wbak_stream.py`, blocks 32137:188 on).
 
 ## Next steps
 
-1. **Install:** get calendar past the ring0 bus error (find what sets 0xFFC6283A, or what a real 425t returns at 0x30064000), then `ex invol` (option 1 initialise the disk, 8 the paging file), `ex calendar`, `ex domain_os` / `boot`, and the four SR10.4 software tapes.
+1. **Install:** the disk is initialised (invol options 7, 1, 8). Next: `ex calendar` with the disk (`w`) to set its date (the clock starts at 1991/03/28 after every core load; use a date before 1997), then `ex domain_os` / `boot`, and the four SR10.4 software tapes.
 2. **Domain keyboard on Domain/OS:** check mode 1 key codes, the 7F repeat and the mouse once Domain/OS runs.
 3. **EEPROM persistence** (save the array to the SD card), so Domain mode survives a core reload.
 4. **HP-UX:** install HP-UX 9/10 from CD on the same core (the 385 path).
