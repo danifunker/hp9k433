@@ -147,6 +147,7 @@ reg        to_run;
 reg [25:0] to_cnt;
 reg        bf_q;                             // bus-free interrupt condition, last cycle
 reg [BFW-1:0] bf_cnt;
+reg [11:0] drain;                            // DMA read: clocks waited for the FIFO to drain
 
 // ---- 8-byte data FIFO ----
 reg  [7:0] fifo [0:7];
@@ -262,6 +263,7 @@ reg        to_run_n;
 reg [25:0] to_cnt_n;
 reg        bf_q_n;
 reg [BFW-1:0] bf_cnt_n;
+reg [11:0] drain_n;
 reg        push, pop, fclr;
 reg  [7:0] push_d;
 reg        bf_cond, term;
@@ -314,6 +316,7 @@ always @(*) begin
 	state_n = state; dstate_n = dstate; dly_n = dly;
 	to_run_n = to_run; to_cnt_n = to_cnt;
 	bf_cnt_n = bf_cnt;
+	drain_n = 12'd0;
 
 	// TEMP follows the data bus while the target offers a byte in an input
 	// phase (initiator, I/O and REQ up, ACK not yet): NetBSD's mb89352 driver
@@ -411,7 +414,16 @@ always @(*) begin
 
 	S_X_WREQ:
 		if (cv[5]) begin
-			if (phase != pctl[2:0]) begin
+			if (phase != pctl[2:0] && dma_xfer && dreq_in && !fempty && drain != 12'hFFF) begin
+				// a DMA read meets the new phase with bytes still in the FIFO:
+				// the DMA (one memory write per byte here, slow on the board's
+				// SDRAM) takes them before service required; on the 98265A the
+				// card's packer has drained the SPC long before the interrupt.
+				// Otherwise they never reach memory, and the Domain driver's
+				// residue check (0xFFC8D3FC) finds them in neither place (0x32)
+				drain_n = drain + 12'd1;
+			end
+			else if (phase != pctl[2:0]) begin
 				// phase mismatch: service required.  SSTS keeps "transfer in
 				// progress" (bit 4) with busy off, as in MAME: the Domain
 				// SCSI driver (SR10.4 calendar, 0xFFC8D240) waits for exactly
@@ -657,7 +669,7 @@ always @(posedge clk) begin
 		bctl <= 9'd0; dctl <= 9'd0; odata <= 8'h00;
 		state <= S_IDLE; dstate <= S_IDLE; dly <= 10'd0;
 		to_run <= 1'b0; to_cnt <= 26'd0;
-		bf_q <= 1'b0; bf_cnt <= '0;
+		bf_q <= 1'b0; bf_cnt <= '0; drain <= 12'd0;
 		rp <= 3'd0; wp <= 3'd0; fcnt <= 4'd0;
 	end
 	else begin
@@ -670,7 +682,7 @@ always @(posedge clk) begin
 		bctl <= bctl_n; dctl <= dctl_n; odata <= odata_n;
 		state <= state_n; dstate <= dstate_n; dly <= dly_n;
 		to_run <= to_run_n; to_cnt <= to_cnt_n;
-		bf_q <= bf_q_n; bf_cnt <= bf_cnt_n;
+		bf_q <= bf_q_n; bf_cnt <= bf_cnt_n; drain <= drain_n;
 
 		if (fclr) begin
 			rp <= 3'd0; wp <= 3'd0; fcnt <= 4'd0;
