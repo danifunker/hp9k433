@@ -2,6 +2,7 @@
 //  scsi_tape — a read-only SCSI sequential-access device (cartridge tape)
 //  on one ID, backed by a MiSTer block device holding a cptape `.ct` image.
 //
+//  The end of the image reads as one more filemark, then blank tape.
 //  The image: raw 512-byte tape blocks.  A block filled with the bytes
 //  DE AF FA ED (x 128) is a filemark; the end of the image is the end of
 //  the recorded data.  (Apollo cptape / MAME sc499 format, the SR10.4
@@ -385,7 +386,7 @@ always @(posedge clk) begin
 				back     <= cdb[2][7];
 				left     <= cdb[2][7] ? -{cdb[2], cdb[3], cdb[4]} : {cdb[2], cdb[3], cdb[4]};
 				want     <= cdb[2][7] ? -{cdb[2], cdb[3], cdb[4]} : {cdb[2], cdb[3], cdb[4]};
-				if (cdb[1][2:0] == 3'd3) tpos <= blocks;    // end of data
+				if (cdb[1][2:0] == 3'd3) tpos <= blocks + 32'd1;   // end of data, past the closing filemark
 				else if (cdb[1][2:0] > 3'd1) check(SK_ILLEGAL, ASC_BAD_CDB, 0, 0, 0, 0, 0);
 				else if ({cdb[2], cdb[3], cdb[4]} != 24'd0) st <= S_SPC;
 			end
@@ -428,8 +429,14 @@ always @(posedge clk) begin
 		end
 
 		S_BLK:
-			if (!back && tpos >= blocks) begin
-				// past the last recorded block: end of data
+			if (tpos == blocks) begin
+				// the end of the image reads as one more filemark, as a written
+				// tape ends in tape marks (images end at their last label block)
+				b_fm <= 1'b1;
+				st   <= S_BLKD;
+			end
+			else if (!back && tpos > blocks) begin
+				// past that: end of data
 				check(SK_BLANK, ASC_EOD, 0, 1, 0, {8'd0, left}, 1);
 				st <= S_STAT;
 			end

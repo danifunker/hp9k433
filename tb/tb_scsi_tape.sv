@@ -196,7 +196,10 @@ initial begin
 	run(8'h08, 8'h01, 0, 0, 8'd5, 0, s);
 	data_ok(22, 1, "READ 5 at 22: one block");
 	sense(key, fl, info);
-	chk(s == 2 && key == 8 && fl == 8'h40 && info == 4, "... then BLANK CHECK + EOM, residue 4");
+	chk(s == 2 && key == 0 && fl == 8'h80 && info == 4, "... then the closing filemark at the end of the image, residue 4");
+	run(8'h08, 8'h01, 0, 0, 8'd5, 0, s);
+	sense(key, fl, info);
+	chk(s == 2 && key == 8 && fl == 8'h40 && info == 5, "... then BLANK CHECK + EOM, residue 5");
 
 	run(8'h01, 0, 0, 0, 0, 0, s);
 	chk(s == 0, "REWIND");
