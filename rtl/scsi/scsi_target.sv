@@ -24,7 +24,8 @@
 //  taken and dropped), RESERVE, RELEASE, MODE SENSE(6) (pages 1, 3, 4, 0x3F;
 //  page 4 in its 18-byte CCS form, which the Domain/OS driver insists on),
 //  START STOP UNIT, SEND DIAGNOSTIC (parameter data dropped), PREVENT ALLOW,
-//  READ CAPACITY, VERIFY(10), SYNCHRONIZE CACHE: all GOOD where they apply.
+//  READ CAPACITY, VERIFY(10), SYNCHRONIZE CACHE, READ DEFECT DATA(10) (an
+//  empty list): all GOOD where they apply.
 //  Anything else: CHECK CONDITION, ILLEGAL REQUEST / invalid opcode.  With
 //  no image every command but INQUIRY and REQUEST SENSE gets CHECK
 //  CONDITION, NOT READY / medium not present.
@@ -114,7 +115,7 @@ localparam [7:0] ASC_NONE = 8'h00, ASC_BAD_OP = 8'h20, ASC_LBA = 8'h21, ASC_BAD_
 
 // synthesized data-in sources
 localparam [2:0] K_INQ = 3'd0, K_SENSE = 3'd1, K_CAP = 3'd2, K_MSENSE = 3'd3,
-                 K_TOC = 3'd4, K_SUBCH = 3'd5, K_HDR = 3'd6;
+                 K_TOC = 3'd4, K_SUBCH = 3'd5, K_HDR = 3'd6, K_DEFECT = 3'd7;
 
 localparam [4:0] S_IDLE    = 5'd0,  S_SETTLE  = 5'd1,  S_WSEL0   = 5'd2,
                  S_MSGO    = 5'd3,  S_CMD     = 5'd4,  S_EXEC    = 5'd5,
@@ -298,7 +299,7 @@ function known_op(input [7:0] o, input cd);
 	8'h00, 8'h01, 8'h03, 8'h08, 8'h0A, 8'h0B, 8'h12, 8'h15, 8'h16, 8'h17,
 	8'h1A, 8'h1B, 8'h1D, 8'h1E, 8'h25, 8'h28, 8'h2A, 8'h2B, 8'h2F, 8'h35:
 		known_op = 1'b1;
-	8'h04:                                  // FORMAT UNIT: disk only
+	8'h04, 8'h37:                           // FORMAT UNIT, READ DEFECT DATA: disk only
 		known_op = !cd;
 	8'h42, 8'h43, 8'h44:                    // READ SUB-CHANNEL / TOC / HEADER: CD only
 		known_op = cd;
@@ -344,6 +345,8 @@ always @(*) begin
 		5'd12: syn = so_asc;
 		default: ;
 		endcase
+	K_DEFECT:                                // header only: an empty list in the format asked for
+		if (pos[1:0] == 2'd1) syn = {3'b000, cdb[2][4:0]};
 	K_CAP:
 		case (pos[2:0])
 		3'd0: syn = last_lba[31:24];
@@ -596,6 +599,12 @@ always @(posedge clk) begin
 				end
 			end
 			else case (op)
+			8'h37: begin                                        // READ DEFECT DATA(10)
+				kind <= K_DEFECT;
+				xlen <= min16(alloc10, 16'd4);
+				set_phase(3'b001);
+				st   <= S_DIN;
+			end
 			8'h25: begin                                        // READ CAPACITY
 				kind <= K_CAP;
 				xlen <= 16'd8;

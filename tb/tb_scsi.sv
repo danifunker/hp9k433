@@ -731,6 +731,13 @@ initial begin
 	chk({dbuf[4], dbuf[5], dbuf[6], dbuf[7]} == 512, "READ CAPACITY block length");
 	$display("READ CAPACITY ok");
 
+	// ---- READ DEFECT DATA(10): an empty list, the format bits echoed ----
+	set_cdb10(8'h37, 32'h1D00_0000, 16'd255);
+	run_cmd(0, 1, 1, 10, 0, 255, 0, st);
+	chk(st == 8'h00 && last_in == 4, $sformatf("READ DEFECT DATA status %02x, %0d bytes", st, last_in));
+	chk(dbuf[0] == 8'h00 && dbuf[1] == 8'h1D && dbuf[2] == 8'h00 && dbuf[3] == 8'h00, "READ DEFECT DATA header");
+	$display("READ DEFECT DATA ok");
+
 	// ---- READ(10), 4 blocks by DMA ----
 	set_cdb10(8'h28, 5, 4);
 	run_cmd(0, 1, 1, 10, 1, 2048, 0, st);
