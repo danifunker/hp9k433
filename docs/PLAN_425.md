@@ -53,13 +53,20 @@ The hardware facts and their evidence are in [HARDWARE_425.md](HARDWARE_425.md),
     - Utility Chip SIO internal loopback 0-3;
     - interrupt I/O, priority interrupt and timer overflow.
   - **Domain keyboard:** ABSENT, as expected.
-  - MD then starts SELF_TEST FILE LOAD on the 98643 (node ID 02E57B) and keeps retrying "Seeking partner..." / "802.3: receive timeout". Reaching the `>` prompt needs the Domain keyboard (next step 1).
+  - MD then starts SELF_TEST FILE LOAD on the 98643 (node ID 02E57B) and keeps retrying "Seeking partner..." / "802.3: receive timeout".
+- **SCSI tape, service mode, MD prompt (2026-11-30, board .92):**
+  - `rtl/scsi/scsi_tape.sv` is a read-only tape at ID 3 (OSD "Tape (ID 3)", hps_io slot 3, cptape `.ct` images). MD's storage test lists it: "HP9K425 SCSI TAPE, Sequential access, Removable media".
+  - **Service switch:** MD reads FRODO IISR bit 0 once, at entry (0x32546): on, it skips the self-test and autoboot. The HP ROM reads it three times in its first 100 ms (0x4A2, 0x5DC, 0x6D6) and halts at LED FD when it is on, so FRODO hides the switch from those three reads (the count clears on the system reset only, not on the ROM's RESET instruction at 0x1504).
+  - **To the `>` prompt:** EEPROM in Domain mode (`DOM`), OSD Advanced > Service switch On, Apply and reset, then Return on the Domain keyboard. In service mode MD waits for a console: Return (CR/LF) on the keyboard, or any byte on a serial port (auto-baud).
+  - `re` restarts MD (Return again); `di c` selects the tape; `ex calendar` prints "Found tape device: SCSI Tape ctlr 3, unit 0", then reads SYSBOOT (file 0, blocks 0-15) to its filemark.
+  - **Stall:** the READ that meets the filemark ends in CHECK CONDITION; the boot ROM's driver then takes its abort path (0x135C8: Set ATN, a padded transfer until MESSAGE OUT). Two SPC bugs made that a deadlock (Set ATN never reached the bus while connected; a Transfer kept the ACK held on the last MESSAGE IN byte), fixed in 37fb4ef. Why the driver aborts on the board but not in the sim (ideal or SDRAM memory, 1 ms per HPS request) is still open.
+  - **Debug readout:** the core writes tape commands, SPC SCMD writes and INTS changes (a 32-entry ring), and the tape's and SPC's live state into the LAN mailbox (DDR3 0x1FF00040...); `python tools/mister/tapedbg.py` reads and decodes them over ssh.
+  - The boot tape: file 0 SYSBOOT (16 blocks), file 1 the volume labels (VOL1 SR10.4 apollo), file 2 a backup stream (104,815 blocks); the first "calendar" entry is at block 16,329.
 
 ## Next steps
 
-1. **MD console:** reach MD's `>` prompt on the board (service switch, or a key during the self-test file load), then try MD commands from the Domain keyboard.
+1. **Install:** get `ex calendar` past the first filemark on the board, then `ex invol` (option 1 initialise the disk, 8 the paging file), `ex calendar`, `ex domain_os` / `boot`, and the four SR10.4 software tapes.
 2. **Domain keyboard on Domain/OS:** check mode 1 key codes, the 7F repeat and the mouse once Domain/OS runs.
-3. **SCSI tape:** add the sequential device, then MD `boot` from `019593-001` (SYSBOOT), `ex calendar`, `ex invol` onto a blank disk image, and `ex domain_os`.
-4. **Board:** a first fit, Main's `HP9K425` row, `games/HP9K425/boot0-3.rom`, a test on .92, and EEPROM persistence (save the array to the SD card).
-5. **HP-UX:** install HP-UX 9/10 from CD on the same core (the 385 path).
-6. Hidden-register decoding (relocatable select codes), the HP parallel stub at sc 12, the FRODO timer's real rate, and the A1096A.
+3. **EEPROM persistence** (save the array to the SD card), so Domain mode survives a core reload.
+4. **HP-UX:** install HP-UX 9/10 from CD on the same core (the 385 path).
+5. Hidden-register decoding (relocatable select codes), the HP parallel stub at sc 12, the FRODO timer's real rate, and the A1096A.
