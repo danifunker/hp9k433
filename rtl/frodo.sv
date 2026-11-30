@@ -64,7 +64,7 @@ wire  [7:0] u_dout [0:3];
 wire  [3:0] u_int;
 genvar g;
 generate for (g = 0; g < 4; g = g + 1) begin : g_apci
-	uart8250 #(.CLK_HZ(CLK_HZ), .XTAL_HZ(8_006_400)) apci (
+	uart8250 #(.CLK_HZ(CLK_HZ), .XTAL_HZ(8_006_400), .FIFO(1)) apci (
 		.clk(clk),
 		.reset(reset),
 		.cs(reg_cs && reg_be[1] && r[5:3] == g),

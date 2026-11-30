@@ -27,6 +27,8 @@ with open(out, 'w') as f:
                 e = rd(0x100 + 8 * (i % 32))
                 if tape_only and e >> 57 == 0x78:
                     continue
+                if sys.argv[3:4] == ['apci'] and e >> 56 != 0xF3:
+                    continue
                 f.write('%d %016x\n' % (i, e))
             last = n
     f.write('# end, lost %d\n' % lost)
