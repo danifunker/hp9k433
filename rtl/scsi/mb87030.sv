@@ -412,11 +412,15 @@ always @(*) begin
 	S_X_WREQ:
 		if (cv[5]) begin
 			if (phase != pctl[2:0]) begin
-				// phase mismatch: service required
+				// phase mismatch: service required.  SSTS keeps "transfer in
+				// progress" (bit 4) with busy off, as in MAME: the Domain
+				// SCSI driver (SR10.4 calendar, 0xFFC8D240) waits for exactly
+				// connected + !busy + transfer in progress after its DMA meets
+				// a phase change, and crashes (0x2D) when it never comes.
+				// A command complete, a disconnect or a control reset clear it.
 				dreq_en_n  = 1'b0;
 				ints_n     = ints_n | 8'h08;
 				spc_busy_n = 1'b0;
-				xfer_ip_n  = 1'b0;
 				odata_n    = 8'h00;
 				go(S_IDLE, 10'd0, 1'b0);
 			end
