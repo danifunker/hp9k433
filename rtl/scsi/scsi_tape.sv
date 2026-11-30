@@ -356,7 +356,12 @@ always @(posedge clk) begin
 				if (cdb[1][0]) begin left <= {cdb[2], cdb[3], cdb[4]}; want <= {cdb[2], cdb[3], cdb[4]}; end
 				else           begin left <= 24'd1; want <= 24'd1; end
 				vlen    <= {cdb[2], cdb[3], cdb[4]};
-				if ({cdb[2], cdb[3], cdb[4]} != 24'd0) begin set_phase(3'b001); st <= S_BLK; end
+				// DATA IN only once a data block is in hand (S_BLKD): a filemark or
+				// the end of data goes from COMMAND straight to STATUS, as a drive
+				// that has read ahead does.  The HPS fetch can take milliseconds on
+				// the board; DATA IN shown meanwhile had the boot ROM start a DMA
+				// that the filemark then left unfinished, and abort the command
+				if ({cdb[2], cdb[3], cdb[4]} != 24'd0) st <= S_BLK;
 			end
 			8'h11: begin                                    // SPACE
 				op_read  <= 1'b0;
@@ -448,6 +453,7 @@ always @(posedge clk) begin
 				else if (op_read) begin
 					bpos <= 10'd0;
 					blen <= (fixed || vlen >= 24'd512) ? 10'd512 : vlen[9:0];
+					set_phase(3'b001);
 					st   <= S_SEND0;
 				end
 				else begin
