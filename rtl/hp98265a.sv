@@ -129,6 +129,13 @@ mb87030 spc (
 assign ack_src = {c_tape[4], c_tgt[4], c_spc[4]};
 
 // IDs 0-2 behind one shared target engine; ID 2 is the CD-ROM
+// debug events: the tape's and the disk targets' share one port (one command
+// is on the bus at a time)
+wire        tgt_ev_stb, tape_ev_stb;
+wire [63:0] tgt_ev, tape_ev;
+assign tape_dbg_ev_stb = tape_ev_stb || tgt_ev_stb;
+assign tape_dbg_ev     = tape_ev_stb ? tape_ev : tgt_ev;
+
 scsi_target #(.UNITS(3), .CDROM(3'b100)) targets (
 	.clk(clk),
 	.reset(reset),
@@ -149,7 +156,9 @@ scsi_target #(.UNITS(3), .CDROM(3'b100)) targets (
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr),                // qualified inside by the connected unit's sd_ack
-	.sd_buff_din(sd_buff_din[47:0])
+	.sd_buff_din(sd_buff_din[47:0]),
+	.dbg_ev_stb(tgt_ev_stb),
+	.dbg_ev(tgt_ev)
 );
 
 // ID 3: the tape (slot 3)
@@ -174,8 +183,8 @@ scsi_tape #(.ID(3'd3)) tape (
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr),
 	.sd_buff_din(sd_buff_din[63:48]),
-	.dbg_ev_stb(tape_dbg_ev_stb),
-	.dbg_ev(tape_dbg_ev),
+	.dbg_ev_stb(tape_ev_stb),
+	.dbg_ev(tape_ev),
 	.dbg_live(tape_dbg_live)
 );
 

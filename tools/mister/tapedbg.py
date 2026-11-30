@@ -71,6 +71,11 @@ def main():
             print(f'  #{i:5d}  SPC {what:22s} PCTL {pc:02X}  state {(e >> 26) & 0x1F:2d}'
                   f'  bus [{" ".join(seen)}]  t {(e & 0x3FFFFFF) * 256 / 33e6 * 1e3:10.3f} ms')
             continue
+        if e >> 56 == 0xF2:
+            # disk-side target (IDs 0-2): {F2, unit, key, op, cdb1, cdb2, cdb4, status, asc}
+            print(f'  #{i:5d}  ID {(e >> 52) & 0xF} op {(e >> 40) & 0xFF:02X}  cdb1 {(e >> 32) & 0xFF:02X} cdb2 {(e >> 24) & 0xFF:02X}'
+                  f' cdb4 {(e >> 16) & 0xFF:02X}  status {(e >> 8) & 0xFF:02X}  key {(e >> 48) & 0xF:X} asc {e & 0xFF:02X}')
+            continue
         op, ln, stt = e >> 56, (e >> 48) & 0xFF, (e >> 40) & 0xFF
         key, asc = (e >> 36) & 0xF, (e >> 28) & 0xFF
         fm, eom, ili = (e >> 27) & 1, (e >> 26) & 1, (e >> 25) & 1

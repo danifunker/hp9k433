@@ -92,7 +92,12 @@ module scsi_target
 	input             [12:0] sd_buff_addr,
 	input             [15:0] sd_buff_dout,
 	input                    sd_buff_wr,
-	output    [16*UNITS-1:0] sd_buff_din
+	output    [16*UNITS-1:0] sd_buff_din,
+
+	// debug: one event per command, at its status phase:
+	// {F2, unit[3:0], sense key, op, cdb[1], cdb[2], cdb[4], status, ASC}
+	output reg        dbg_ev_stb,
+	output reg [63:0] dbg_ev
 );
 
 localparam       UW    = (UNITS > 4) ? 3 : (UNITS > 2) ? 2 : 1;   // unit index width
@@ -472,6 +477,7 @@ task automatic check(input [3:0] key, input [7:0] asc);
 endtask
 
 always @(posedge clk) begin
+	dbg_ev_stb <= 1'b0;
 	if (reset || scsi_rst_i) begin
 		bsy_o <= 1'b0; req_o <= 1'b0; data_o <= 8'h00;
 		{msg_o, cd_o, io_o} <= 3'b000;
@@ -742,6 +748,8 @@ always @(posedge clk) begin
 		S_STAT: begin
 			set_phase(3'b011);
 			data_o <= status;
+			dbg_ev_stb <= 1'b1;
+			dbg_ev     <= {8'hF2, 4'd0 + cur, cur_key, op, cdb[1], cdb[2], cdb[4], status, cur_asc};
 			ret    <= S_MSGI;
 			st     <= S_TXB;
 		end
