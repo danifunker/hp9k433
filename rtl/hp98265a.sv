@@ -82,6 +82,18 @@ wire [8:0] bus_c = c_spc | c_tgt | c_tape;
 
 wire       de_ok = dack_ch ? control[1] : control[0];
 
+// 32-bit DMA byte packing (the 425's "SCSI S 32"): a DMA read that ends
+// off a longword boundary leaves 1-3 bytes behind, read back by the Domain
+// SCSI driver (SR10.4 calendar, 0xFFC8D3FC) from +9 (bits 2:0: 1, 2 or 4
+// for 1, 2 or 3 bytes) and +B, +D, +F.  Here those bytes are the ones the
+// DMA left in the SPC's FIFO: +9 is their count, and each read of +B/+D/+F
+// takes the next one.  (MAME's 98265A has registers 0-3 only.)
+wire [3:0] spc_fcnt;
+wire       pack_rd  = reg_cs && !reg_we && !is_spc && reg_be[0] &&
+                      (reg_off[10:1] == 10'd5 || reg_off[10:1] == 10'd6 || reg_off[10:1] == 10'd7);
+wire       pack_pop = pack_rd && spc_fcnt != 4'd0 && !dack_rd;
+wire [2:0] pack_cnt = (spc_fcnt == 4'd1) ? 3'd1 : (spc_fcnt == 4'd2) ? 3'd2 : (spc_fcnt == 4'd3) ? 3'd4 : 3'd0;
+
 mb87030 spc (
 	.clk(clk),
 	.reset(reset || card_reset),
@@ -92,7 +104,7 @@ mb87030 spc (
 	.dout(spc_dout),
 	.irq(spc_irq),
 	.dreq(spc_dreq),
-	.dack_rd(dack_rd && de_ok),
+	.dack_rd((dack_rd && de_ok) || pack_pop),
 	.dack_dout(spc_dack_dout),
 	.dack_wr(dack_wr && de_ok),
 	.dack_din(dack_wdata),
@@ -105,6 +117,7 @@ mb87030 spc (
 	.scsi_data_i(bus_d),
 	.scsi_rst_i(bus_c[8]), .scsi_atn_i(bus_c[7]), .scsi_sel_i(bus_c[6]), .scsi_bsy_i(bus_c[5]),
 	.scsi_ack_i(bus_c[4]), .scsi_req_i(bus_c[3]), .scsi_msg_i(bus_c[2]), .scsi_cd_i(bus_c[1]), .scsi_io_i(bus_c[0]),
+	.fifo_cnt(spc_fcnt),
 	.dbg(spc_dbg),
 	.dbg_ev_stb(spc_ev_stb),
 	.dbg_ev(spc_ev)
@@ -174,6 +187,8 @@ always @(*) begin
 	10'd1: reg_dout = {8'h00, control[7], spc_irq, 2'd1, control[3:0]};
 	10'd2: reg_dout = {8'h00, bus_d};
 	10'd3: reg_dout = 16'h0088;
+	10'd4: reg_dout = {8'h00, 5'd0, pack_cnt};
+	10'd5, 10'd6, 10'd7: reg_dout = {8'h00, spc_dack_dout};
 	default: reg_dout = 16'hFFFF;
 	endcase
 end

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Pull the data stream out of an Apollo SR10.4 cartridge tape file (cptape
 .ct image, 512-byte blocks): each block is a 32-byte header (block number
-first), then sub-records {u16 1, u16 length, u16 1, length bytes} packed to
-the end of the block.  The stream is the concatenated sub-record payloads.
+first), then sub-records {u16 tag, u16 length, u16 x, length bytes} packed to
+the end of the block: tag 1 is data, tag 0 a file header (skipped).  The stream
+is the concatenated data payloads.
 
     python -I tools/domain/wbak_stream.py TAPE.ct FIRST_BLOCK LAST_BLOCK OUT.bin [--map MAP.txt]
 
@@ -20,10 +21,11 @@ def stream(tape, first, last):
         pos = 32
         while pos + 6 <= 512:
             tag, n, x = struct.unpack('>HHH', blk[pos:pos + 6])
-            if tag != 1 or n == 0 or pos + 6 + n > 512:
+            if n == 0 or pos + 6 + n > 512:
                 break
-            spans.append((len(out), b, pos + 6))
-            out += blk[pos + 6:pos + 6 + n]
+            if tag == 1:                        # data; other tags (0: a file header) are skipped
+                spans.append((len(out), b, pos + 6))
+                out += blk[pos + 6:pos + 6 + n]
             pos += 6 + n
     return bytes(out), spans
 

@@ -96,6 +96,7 @@ module mb87030
 	output    [63:0] dbg,
 	// debug events: {F0, value written, PCTL, bus lines, state, time} for each SCMD
 	// write, {F1, new INTS, ...} for each INTS change; time in 256-clock units
+	output     [3:0] fifo_cnt,     // bytes in the data FIFO (the 98265A's packing registers)
 	output reg        dbg_ev_stb,
 	output reg [63:0] dbg_ev
 );
@@ -155,6 +156,7 @@ reg  [3:0] fcnt;
 wire [7:0] head  = fifo[rp];
 wire       fempty = (fcnt == 4'd0);
 wire       ffull  = (fcnt == 4'd8);
+assign     fifo_cnt = fcnt;
 
 // ---- 8 MHz chip-clock tick for the selection time-out ----
 reg [31:0] tacc;
@@ -576,6 +578,12 @@ always @(*) begin
 					// ACK to drop).  The boot ROM's abort starts its padded
 					// transfer right after a held message byte
 					set_ctrl(9'd0, L_ACK);
+					// and the next transfer clears "service required": the
+					// Domain driver's interrupt handler (SR10.4 calendar,
+					// 0xFFC8C96E) never writes INTS bit 3 back, issues the
+					// transfer for the new phase from inside it, and its
+					// program-transfer loops run only while INTS is 0
+					ints_n = ints_n & ~8'h08;
 					go(S_X_WREQ, D5, 1'b0);
 				end
 			3'd5: ;                                       // transfer pause

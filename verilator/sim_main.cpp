@@ -24,6 +24,7 @@
 //   --disk0 FILE / --disk1 FILE   SCSI disk images (IDs 0 / 1); writes go back to the file
 //   --cd FILE          CD-ROM image on ID 2: flat 2048-byte sectors (an .iso), read-only
 //   --tape FILE        cartridge tape on ID 3: a cptape .ct image, read-only
+//   --load CYC:ADDR:FILE  copy FILE into RAM at hex ADDR at clock CYC
 //   --hps-chunk-lat CYC  extra read latency whenever a read leaves Main's
 //                      32-block buffer (its SD card refill), e.g. 100000
 //   --hps-lat CYC      extra latency on every disk request (Main's loop), e.g. 30000
@@ -370,6 +371,8 @@ int main(int argc, char **argv) {
 	std::vector<std::pair<uint32_t, uint16_t>> patches;
 	std::vector<std::pair<uint64_t, uint8_t>> keys;
 	std::vector<std::pair<uint64_t, uint16_t>> dkeys;
+	struct Load { uint64_t cyc; uint32_t addr; std::string path; };
+	std::vector<Load> loads;
 	bool dkbd = true;
 	std::vector<uint64_t> resets;
 	bool lan = true;
@@ -437,6 +440,15 @@ int main(int argc, char **argv) {
 			const char *c = strchr(v, ':');
 			if (!c) { fprintf(stderr, "--dkey CYC:CODE\n"); return 2; }
 			dkeys.push_back({strtoull(v, nullptr, 0), (uint16_t)strtoul(c + 1, nullptr, 16)});
+		}
+		else if (a == "--load") {
+			// CYC:ADDR:FILE: copy FILE into RAM at ADDR at clock CYC (a program
+			// MD would have loaded, e.g. one pulled off a tape image)
+			char *v = strdup(next());
+			char *c1 = strchr(v, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : nullptr;
+			if (!c2) { fprintf(stderr, "--load CYC:ADDR:FILE\n"); return 2; }
+			*c1 = *c2 = 0;
+			loads.push_back({strtoull(v, nullptr, 0), (uint32_t)strtoul(c1 + 1, nullptr, 16), std::string(c2 + 1)});
 		}
 		else if (a == "--no-dkbd") dkbd = false;
 		else if (a == "--key") {
@@ -552,6 +564,19 @@ int main(int argc, char **argv) {
 		for (int d = 0; d < 4; d++)
 			if (disks[d].f && cycle == reset_clks + 20 + d) { top->img_mounted = 1 << d; top->img_size = disks[d].size; }
 		top->dkbd_en = dkbd;
+		for (auto &l : loads)
+			if (cycle == l.cyc) {
+				FILE *lf = fopen(l.path.c_str(), "rb");
+				if (!lf) { perror(l.path.c_str()); return 1; }
+				size_t n = 0; int ch;
+				while ((ch = fgetc(lf)) != EOF) {
+					uint32_t o = l.addr + (uint32_t)n - ram_base;
+					if (o < ram.size()) ram[o] = (uint8_t)ch;
+					n++;
+				}
+				fclose(lf);
+				printf("[LOAD] %s: %zu bytes at %08X @%llu\n", l.path.c_str(), n, l.addr, (unsigned long long)cycle);
+			}
 		if (service_sw_at && cycle == service_sw_at) { top->service_sw = 1; printf("[SVC] service switch on @%llu\n", (unsigned long long)cycle); }
 		top->dkbd_key_stb = 0;
 		for (auto &k : dkeys)
