@@ -16,6 +16,13 @@ for line in open(sys.argv[1]):
     i, h = line.split(); e = int(h, 16)
     if e >> 57 == 0x78:
         continue
+    if e >> 56 == 0xF3:
+        # APCI0: {F3, kind, register, value, 0, time / 256 clocks}
+        kind, rs, val = (e >> 52) & 0xF, (e >> 48) & 7, (e >> 40) & 0xFF
+        name = ['RBR/THR', 'IER', 'IIR/FCR', 'LCR', 'MCR', 'LSR', 'MSR', 'SCR'][rs]
+        what = {1: f'write {name} <- {val:02X}', 2: f'read  RBR -> {val:02X}', 3: f'read  LSR -> {val:02X}'}.get(kind, '?')
+        print(f'#{i}  APCI0 {what:26s} t {(e & 0xFFFFFFFF) * 256 / 33e6 * 1e3:12.3f} ms')
+        continue
     if e >> 56 == 0xF2:
         # disk-side target (IDs 0-2): {F2, unit, key, op, cdb1, cdb2, cdb4, status, asc}
         if run:

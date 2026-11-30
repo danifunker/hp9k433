@@ -71,6 +71,13 @@ def main():
             print(f'  #{i:5d}  SPC {what:22s} PCTL {pc:02X}  state {(e >> 26) & 0x1F:2d}'
                   f'  bus [{" ".join(seen)}]  t {(e & 0x3FFFFFF) * 256 / 33e6 * 1e3:10.3f} ms')
             continue
+        if e >> 56 == 0xF3:
+            # APCI0: {F3, kind, register, value, 0, time / 256 clocks}
+            kind, rs, val = (e >> 52) & 0xF, (e >> 48) & 7, (e >> 40) & 0xFF
+            name = ['RBR/THR', 'IER', 'IIR/FCR', 'LCR', 'MCR', 'LSR', 'MSR', 'SCR'][rs]
+            what = {1: f'write {name} <- {val:02X}', 2: f'read  RBR -> {val:02X}', 3: f'read  LSR -> {val:02X}'}.get(kind, '?')
+            print(f'  #{i:5d}  APCI0 {what:26s} t {(e & 0xFFFFFFFF) * 256 / 33e6 * 1e3:12.3f} ms')
+            continue
         if e >> 56 == 0xF2:
             # disk-side target (IDs 0-2): {F2, unit, key, op, cdb1, cdb2, cdb4, status, asc}
             print(f'  #{i:5d}  ID {(e >> 52) & 0xF} op {(e >> 40) & 0xFF:02X}  cdb1 {(e >> 32) & 0xFF:02X} cdb2 {(e >> 24) & 0xFF:02X}'

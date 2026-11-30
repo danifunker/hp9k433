@@ -708,8 +708,35 @@ wire        scsi_irq;
 wire  [2:0] dbg_ack_src;
 wire        tape_ev_stb, spc_ev_stb;
 wire [63:0] tape_ev, spc_ev;
-assign dbg_ev_stb = tape_ev_stb || spc_ev_stb;
-assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev;
+// APCI0 (the Domain keyboard's UART) joins them: F3 events,
+// {F3, kind, 0, register, value, 0, time / 256 clocks}; kind 1 = a register
+// write, 2 = a read of register 0 (RBR), 3 = a read of LSR with data ready
+// or an error flag up
+reg         apci_ev_stb;
+reg  [63:0] apci_ev;
+reg  [39:0] apci_t;
+wire        apci0_acc = io16_cs && svc_dev == DEV_FRODO && io16_be[1] && io16_addr[7:5] == 3'd0;
+wire  [2:0] apci0_rs  = io16_addr[4:2];
+always @(posedge clk) begin
+	apci_t      <= apci_t + 40'd1;
+	apci_ev_stb <= 1'b0;
+	if (apci0_acc) begin
+		if (svc_write) begin
+			apci_ev_stb <= 1'b1;
+			apci_ev     <= {8'hF3, 4'd1, 1'b0, apci0_rs, io16_wdata[15:8], 8'h00, apci_t[39:8]};
+		end
+		else if (apci0_rs == 3'd0) begin
+			apci_ev_stb <= 1'b1;
+			apci_ev     <= {8'hF3, 4'd2, 1'b0, apci0_rs, frodo_dout[15:8], 8'h00, apci_t[39:8]};
+		end
+		else if (apci0_rs == 3'd5 && frodo_dout[12:8] != 5'd0) begin
+			apci_ev_stb <= 1'b1;
+			apci_ev     <= {8'hF3, 4'd3, 1'b0, apci0_rs, frodo_dout[15:8], 8'h00, apci_t[39:8]};
+		end
+	end
+end
+assign dbg_ev_stb = tape_ev_stb || spc_ev_stb || apci_ev_stb;
+assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev_stb ? spc_ev : apci_ev;
 
 hp98265a scsi (
 	.clk(clk),
