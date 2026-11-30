@@ -78,6 +78,11 @@ module lan_wire
 (
 	input             clk,
 	input             reset,
+	// debug words for devmem (+$40 count, +$48/+$50 live, +$100 ring of 32)
+	input             dbg_ev_stb,
+	input      [63:0] dbg_ev,
+	input      [63:0] dbg_live,
+	input      [63:0] dbg_live2,
 	input             ena,          // OSD network not Off; when 0, TX frames are taken and dropped, nothing is received
 	input      [47:0] mac,          // station address, [47:40] = first byte on the wire
 	input             mac_stb,      // mac changed (LANCE INIT): rewrite the MAC word
@@ -106,6 +111,8 @@ module lan_wire
 localparam [12:0] NB_MAGIC = 13'h0000, NB_GEN = 13'h0001, NB_TXW = 13'h0002, NB_TXR = 13'h0003,
                   NB_RXW   = 13'h0004, NB_RXR = 13'h0005, NB_MAC = 13'h0006;
 localparam [12:0] NB_TX = 13'h0200, NB_RX = 13'h0A00;       // $1000 / 8, $5000 / 8; slots of $100 words
+localparam [12:0] NB_DBGN = 13'h0008, NB_LIVE = 13'h0009, NB_LIVE2 = 13'h000A, NB_DBGR = 13'h0020;
+localparam        LIVE = CLK_HZ / 100;                      // live words every 10 ms
 localparam [63:0] MAGIC = 64'h4833_4554_4830_3031;          // "H3ETH001"
 localparam [31:0] TX_SLOTS = 32'd8, RX_SLOTS = 32'd16;
 localparam [10:0] RXMIN = 11'd18, RXMAX = 11'd1522, TXMAX = 11'd2040;
@@ -138,7 +145,13 @@ assign rx_q = rxb_q;
 // ---- state -----------------------------------------------------------------
 localparam [3:0] S_BOOT = 4'd0, S_IDLE = 4'd1, S_NB = 4'd2, S_TXA = 4'd3, S_TXB = 4'd4,
                  S_TXHDR = 4'd5, S_TXPTR = 4'd6, S_TXDONE = 4'd7, S_TXR = 4'd8,
-                 S_RXW = 4'd9, S_RXHDR = 4'd10, S_RXBYTE = 4'd11;
+                 S_RXW = 4'd9, S_RXHDR = 4'd10, S_RXBYTE = 4'd11, S_DBGC = 4'd12, S_LIVE2 = 4'd13;
+
+// debug: the latest event waits here (one deep: a newer one replaces it)
+reg         dbg_pend;
+reg  [63:0] dbg_w;
+reg  [31:0] dbg_n;
+reg  [$clog2(LIVE + 1)-1:0] live_tmr;
 reg   [3:0] st, nret;
 reg   [2:0] bk;
 
@@ -210,11 +223,13 @@ always @(posedge clk) begin
 		rx_full <= 1'b0; rxr_pend <= 1'b0; pace <= 15'd0;
 		txw <= 32'd0; txr_c <= 32'd0; rxr <= 32'd0; rxw_c <= 32'd0;
 		poll_tmr <= {PW{1'b0}}; txr_tmr <= {TPW{1'b0}}; tx_wait <= {TWW{1'b0}};
+		dbg_pend <= 1'b0; dbg_n <= 32'd0; live_tmr <= 0;
 	end else begin
 		if (poll_tmr != 0) poll_tmr <= poll_tmr - 1'd1;
 		if (txr_tmr != 0) txr_tmr <= txr_tmr - 1'd1;
 		if (tx_pend && !tx_room && tx_wait != TXWAIT) tx_wait <= tx_wait + 1'd1;
 		if (bit_tick && pace != 15'd0) pace <= pace - 15'd1;
+		if (live_tmr != 0) live_tmr <= live_tmr - 1'd1;
 
 		case (st)
 		// ---- one mailbox word, then nret
@@ -260,6 +275,12 @@ always @(posedge clk) begin
 			end else if (!rx_full && poll_tmr == 0) begin
 				poll_tmr <= POLL;
 				nb(NB_RXW, 1'b0, 64'd0, S_RXW);
+			end else if (dbg_pend) begin
+				dbg_pend <= 1'b0;
+				nb(NB_DBGR + {8'd0, dbg_n[4:0]}, 1'b1, dbg_w, S_DBGC);
+			end else if (live_tmr == 0) begin
+				live_tmr <= LIVE;
+				nb(NB_LIVE, 1'b1, dbg_live, S_LIVE2);
 			end
 
 		// ---- TX: the buffer into the slot's words, little-endian (bytes shifted in from the top)
@@ -278,6 +299,8 @@ always @(posedge clk) begin
 		end
 		S_TXDONE: begin tx_pend <= 1'b0; tx_free <= 1'b1; st <= S_IDLE; end
 		S_TXR: begin txr_c <= n_rd[31:0]; st <= S_IDLE; end
+		S_DBGC: begin dbg_n <= dbg_n + 32'd1; nb(NB_DBGN, 1'b1, {32'd0, dbg_n + 32'd1}, S_IDLE); end
+		S_LIVE2: nb(NB_LIVE2, 1'b1, dbg_live2, S_IDLE);
 
 		// ---- RX
 		S_RXW: begin rxw_c <= n_rd[31:0]; st <= S_IDLE; end
@@ -306,6 +329,7 @@ always @(posedge clk) begin
 
 		// the LANCE's side
 		if (mac_stb) mac_pend <= 1'b1;
+		if (dbg_ev_stb) begin dbg_pend <= 1'b1; dbg_w <= dbg_ev; end
 		if (tx_send && tx_free) begin
 			tx_free <= 1'b0; tx_pend <= 1'b1; tlen <= tx_len; tx_wait <= {TWW{1'b0}};
 		end

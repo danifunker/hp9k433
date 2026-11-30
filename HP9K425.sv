@@ -386,6 +386,10 @@ wire        nb_req, nb_we, nb_ack;
 wire [12:0] nb_addr;
 wire [63:0] nb_wdata, nb_rdata;
 
+// debug words for the DDR3 mailbox (rtl/lan_wire.sv; read them with devmem)
+wire        dbg_ev_stb;
+wire [63:0] dbg_ev, dbg_live, dbg_live2;
+
 hp425_top machine
 (
 	.clk(clk_sys),
@@ -485,6 +489,7 @@ hp425_top machine
 	.lan_padr_stb(lan_padr_stb),
 
 	.ev_stb(), .ev_kind(), .ev_addr(), .ev_be(), .ev_write(), .ev_data(), .ev_fc(), .ev_walker(),
+	.dbg_ev_stb(dbg_ev_stb), .dbg_ev(dbg_ev), .dbg_live(dbg_live), .dbg_live2(dbg_live2),
 	.cpu_halted(),
 	.cpu_reset_out()
 );
@@ -592,6 +597,10 @@ sdram_beat32 sdram
 lan_wire #(.CLK_HZ(33_000_000)) lan_wire
 (
 	.clk(clk_sys),
+	.dbg_ev_stb(dbg_ev_stb),
+	.dbg_ev(dbg_ev),
+	.dbg_live(dbg_live),
+	.dbg_live2(dbg_live2),
 	.reset(reset),
 	.ena(cfg_lan && status[14:12] != 3'd1),   // the card fitted, and a link chosen now
 	.mac(lan_padr),

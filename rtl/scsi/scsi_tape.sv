@@ -75,7 +75,12 @@ module scsi_tape
 	input      [12:0] sd_buff_addr,
 	input      [15:0] sd_buff_dout,
 	input             sd_buff_wr,
-	output     [15:0] sd_buff_din
+	output     [15:0] sd_buff_din,
+
+	// debug (rtl/lan_wire.sv puts these in the DDR3 mailbox for devmem)
+	output reg        dbg_ev_stb,   // one clock per command, at its status phase
+	output reg [63:0] dbg_ev,       // {op, cdb[4], status, key, asc, fm, eom, ili, 0, pos[23:0]}
+	output     [63:0] dbg_live      // {st, bus lines, sd_rd, sd_ack, mounted, 0, pos}
 );
 
 assign sd_blk_cnt  = 6'd0;
@@ -162,6 +167,8 @@ reg  [1:0] spc_code;
 reg [23:0] vlen;                            // variable read: bytes asked for
 
 wire [7:0] op = cdb[0];
+assign dbg_live = {st, scsi_rst_i, scsi_atn_i, scsi_sel_i, scsi_bsy_i, scsi_ack_i, scsi_req_i,
+                   scsi_msg_i, scsi_cd_i, scsi_io_i, sd_rd, sd_ack, mounted, 15'd0, tpos};
 wire       bad_lun = ident && lun != 3'd0;
 
 function automatic [7:0] synth(input [1:0] k, input [7:0] i);
@@ -223,6 +230,7 @@ task automatic check(input [3:0] key, input [7:0] asc, input fm, input eom, inpu
 endtask
 
 always @(posedge clk) begin
+	dbg_ev_stb <= 1'b0;
 	if (img_mounted) ua <= (img_size != 64'd0);
 
 	if (reset || scsi_rst_i) begin
@@ -483,6 +491,8 @@ always @(posedge clk) begin
 
 		// ---- STATUS, MESSAGE IN, BUS FREE ----
 		S_STAT: begin
+			dbg_ev_stb <= 1'b1;
+			dbg_ev     <= {op, cdb[4], status, s_key, s_asc, s_fm, s_eom, s_ili, 1'b0, tpos[23:0]};
 `ifdef VERILATOR
 			$display("[TAPE]   status %02x key %x asc %02x fm %b eom %b ili %b info %0d  pos %0d", status, s_key, s_asc, s_fm, s_eom, s_ili, s_info, tpos);
 `endif

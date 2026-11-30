@@ -54,7 +54,11 @@ module hp98265a
 	input      [12:0] sd_buff_addr,
 	input      [15:0] sd_buff_dout,
 	input             sd_buff_wr,
-	output     [63:0] sd_buff_din         // {tape, CD, disk 1, disk 0}
+	output     [63:0] sd_buff_din,        // {tape, CD, disk 1, disk 0}
+
+	output            tape_dbg_ev_stb,    // debug: see rtl/scsi/scsi_tape.sv
+	output     [63:0] tape_dbg_ev,
+	output     [63:0] tape_dbg_live
 );
 
 reg  [7:0] control;
@@ -144,7 +148,10 @@ scsi_tape #(.ID(3'd3)) tape (
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_wr(sd_buff_wr),
-	.sd_buff_din(sd_buff_din[63:48])
+	.sd_buff_din(sd_buff_din[63:48]),
+	.dbg_ev_stb(tape_dbg_ev_stb),
+	.dbg_ev(tape_dbg_ev),
+	.dbg_live(tape_dbg_live)
 );
 
 assign irq        = control[7] && spc_irq;

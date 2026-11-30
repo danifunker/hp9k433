@@ -22,7 +22,7 @@ vram_ddr3|iverilog|tb/tb_vram_ddr3.sv rtl/vram_ddr3.sv
 ps2_hil_keymap|iverilog|tb/tb_ps2_hil_keymap.sv rtl/ps2_hil_keymap.sv
 scsi|verilator|tb/tb_scsi.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
 scsi_tape|verilator|tb/tb_scsi_tape.sv tb/tb_scsi.sv rtl/scsi/scsi_tape.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
-scsi_dma|verilator|tb/tb_scsi_dma.sv tb/tb_scsi.sv rtl/hp98265a.sv rtl/hp98620.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv
+scsi_dma|verilator|tb/tb_scsi_dma.sv tb/tb_scsi.sv rtl/hp98265a.sv rtl/hp98620.sv rtl/scsi/mb87030.sv rtl/scsi/scsi_target.sv rtl/scsi/scsi_tape.sv
 upi41_diff|verilator|tb/tb_upi41_diff.sv tb/upi41_ref.sv rtl/upi41.sv
 scanout|verilator|tb/tb_scanout.sv rtl/scanout.sv rtl/vram_ddr3.sv
 lance|verilator|tb/tb_lance.sv rtl/hp98643.sv rtl/lance.sv rtl/cpu/dpram.v
