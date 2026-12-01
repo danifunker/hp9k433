@@ -84,7 +84,16 @@ module catseye
 	output reg  [7:0] display_enable,
 	output            busy,
 	output reg        unsupported,
-	input             packed_bit     // A1416A: bit mode is packed 1 bpp (see above)
+	input             packed_bit,    // A1416A: bit mode is packed 1 bpp (see above)
+
+	// debug ring (board readout): each distinct kind of operation once
+	//   F4 mover start {rugsc, trr, trrctl, vb (high bytes), fben, wrr plane 0,
+	//      wrr plane 7, planemode[15:12], topcat, bank, clip on, bit mode}
+	//   F5 follows it  {color, planemode[11:8], 0, w, h, dx, dy[11:4]}
+	//   F6 host write  {acntl hi, fben 0, fben 1, prr plane 0, prr plane 7, be, addr[20:2]}
+	//   F7 write to a register the model does not have {word, be, data}
+	output reg        dbg_ev_stb,
+	output reg [63:0] dbg_ev
 );
 
 //----------------------------------------------------------------------------
@@ -278,11 +287,13 @@ wire [15:0] d = reg_din;
 wire        hi = reg_be[1];
 reg         trig;            // T-register write: start a move on each FB-enabled bank
 reg         trig_topcat;     // START_WMOVE: video bank only
+reg         unk_w;           // debug: a write no register took
 integer     n;
 
 always @(posedge clk) begin
 	trig        <= 0;
 	trig_topcat <= 0;
+	unk_w       <= 0;
 	if (reset || card_reset) begin
 		blink_en <= 0; sync_en <= 0; wm_ie <= 0; vbl_ie <= 0;
 		display_enable <= 8'hFF;
@@ -364,7 +375,7 @@ always @(posedge clk) begin
 			11'h38A: if (|tcwen[1]) acntl     <= combine(acntl, d, reg_be);
 			11'h38B: if (|tcwen[1]) planemode[1] <= combine(planemode[1], d, reg_be);
 			11'h400: status <= combine(status, d, reg_be);
-			default: ;
+			default: unk_w <= 1;
 			endcase
 		end
 	end
@@ -781,6 +792,58 @@ always @(posedge clk) begin
 	end
 	default: es <= E_IDLE;
 	endcase
+end
+
+//----------------------------------------------------------------------------
+// Debug ring events: one per distinct signature (a 256-bit "seen" filter)
+//----------------------------------------------------------------------------
+reg  [10:0] reg_word_q; reg [1:0] reg_be_q; reg [15:0] reg_din_q;
+reg [255:0] dbg_seen;
+reg  [63:0] dbg_f5;
+reg         dbg_f5_pend;
+wire        dbg_b   = start_tc ? 1'b0 : bank1_only;
+wire [55:0] dbg_s4  = {rugsc[7:0], trr[dbg_b][15:8], trrctl[dbg_b][15:8], vb[dbg_b][15:8], fben[dbg_b],
+                       wrr[dbg_b][0][3:0], wrr[dbg_b][7][3:0], planemode[dbg_b][15:12],
+                       start_tc, dbg_b, misc[7], acntl[8]};
+wire [55:0] dbg_s6  = {acntl[15:8], fben[0], fben[1], prr[0][0][11:8], prr[0][7][11:8], cpu_be, cpu_addr[20:2], 1'b0};
+wire [55:0] dbg_s7  = {27'd0, reg_word_q, reg_be_q, reg_din_q};
+function [7:0] dbg_hash;
+	input [7:0] k;
+	input [55:0] v;
+	dbg_hash = k ^ v[7:0] ^ v[15:8] ^ v[23:16] ^ v[31:24] ^ v[39:32] ^ v[47:40] ^ v[55:48];
+endfunction
+wire  [7:0] dbg_h4 = dbg_hash(8'h40, dbg_s4);
+wire  [7:0] dbg_h6 = dbg_hash(8'h60, {dbg_s6[55:24], 24'd0});
+wire  [7:0] dbg_h7 = dbg_hash(8'h70, {45'd0, reg_word_q});
+wire        dbg_host_w = (es == E_IDLE) && !(start_t || start_tc) && cpu_req && !cpu_ack && cpu_we;
+always @(posedge clk) begin
+	dbg_ev_stb  <= 1'b0;
+	dbg_f5_pend <= 1'b0;
+	reg_word_q <= reg_word; reg_be_q <= reg_be; reg_din_q <= reg_din;
+	if (reset) dbg_seen <= 256'd0;
+	else if (dbg_f5_pend) begin
+		dbg_ev_stb <= 1'b1; dbg_ev <= dbg_f5;
+	end
+	else if (es == E_IDLE && (start_t || start_tc)) begin
+		if (!dbg_seen[dbg_h4]) begin
+			dbg_seen[dbg_h4] <= 1'b1;
+			dbg_ev_stb  <= 1'b1; dbg_ev <= {8'hF4, dbg_s4};
+			dbg_f5_pend <= 1'b1;
+			dbg_f5      <= {8'hF5, color[dbg_b][15:8], planemode[dbg_b][11:8], wm_w[11:0], wm_h[11:0], wm_dx[11:0], wm_dy[11:4]};
+		end
+	end
+	else if (dbg_host_w) begin
+		if (!dbg_seen[dbg_h6]) begin
+			dbg_seen[dbg_h6] <= 1'b1;
+			dbg_ev_stb <= 1'b1; dbg_ev <= {8'hF6, dbg_s6};
+		end
+	end
+	else if (unk_w) begin
+		if (!dbg_seen[dbg_h7]) begin
+			dbg_seen[dbg_h7] <= 1'b1;
+			dbg_ev_stb <= 1'b1; dbg_ev <= {8'hF7, dbg_s7};
+		end
+	end
 end
 
 endmodule

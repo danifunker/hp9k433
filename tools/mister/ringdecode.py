@@ -23,6 +23,23 @@ for line in open(sys.argv[1]):
         what = {1: f'write {name} <- {val:02X}', 2: f'read  RBR -> {val:02X}', 3: f'read  LSR -> {val:02X}'}.get(kind, '?')
         print(f'#{i}  APCI0 {what:26s} t {(e & 0xFFFFFFFF) * 256 / 33e6 * 1e3:12.3f} ms')
         continue
+    if e >> 56 == 0xF4:
+        # Catseye mover start (each distinct kind once, see catseye.sv)
+        print(f'#{i}  CATS move  rugsc {(e >> 48) & 0xFF:02X} trr {(e >> 40) & 0xFF:02X} trrctl {(e >> 32) & 0xFF:02X}'
+              f' vb {(e >> 24) & 0xFF:02X} fben {(e >> 16) & 0xFF:02X} wrr0 {(e >> 12) & 0xF:X} wrr7 {(e >> 8) & 0xF:X}'
+              f' pm[15:12] {(e >> 4) & 0xF:X} topcat {(e >> 3) & 1} bank {(e >> 2) & 1} clip {(e >> 1) & 1} bitmode {e & 1}')
+        continue
+    if e >> 56 == 0xF5:
+        print(f'#{i}       ...   color {(e >> 48) & 0xFF:02X} pm[11:8] {(e >> 44) & 0xF:X} w {(e >> 32) & 0xFFF} h {(e >> 20) & 0xFFF}'
+              f' dx {(e >> 8) & 0xFFF} dy ~{(e & 0xFF) << 4}')
+        continue
+    if e >> 56 == 0xF6:
+        print(f'#{i}  CATS host write  acntl {(e >> 48) & 0xFF:02X} fben0 {(e >> 40) & 0xFF:02X} fben1 {(e >> 32) & 0xFF:02X}'
+              f' prr0 {(e >> 28) & 0xF:X} prr7 {(e >> 24) & 0xF:X} be {(e >> 20) & 0xF:X} addr {((e >> 1) & 0x7FFFF) << 2:06X}')
+        continue
+    if e >> 56 == 0xF7:
+        print(f'#{i}  CATS unknown reg +{0x4000 + (((e >> 18) & 0x7FF) << 1):04X} be {(e >> 16) & 3} <- {e & 0xFFFF:04X}')
+        continue
     if e >> 56 == 0xF2:
         # disk-side target (IDs 0-2): {F2, unit, key, op, cdb1, cdb2, cdb4, status, asc}
         if run:

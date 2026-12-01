@@ -735,8 +735,10 @@ always @(posedge clk) begin
 		end
 	end
 end
-assign dbg_ev_stb = tape_ev_stb || spc_ev_stb || apci_ev_stb;
-assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev_stb ? spc_ev : apci_ev;
+wire        cats_ev_stb;
+wire [63:0] cats_ev;
+assign dbg_ev_stb = tape_ev_stb || spc_ev_stb || apci_ev_stb || cats_ev_stb;
+assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev_stb ? spc_ev : apci_ev_stb ? apci_ev : cats_ev;
 
 hp98265a scsi (
 	.clk(clk),
@@ -844,7 +846,9 @@ catseye catseye (
 	.display_enable(display_enable),
 	.busy(cats_busy),
 	.unsupported(gfx_unsupported),
-	.packed_bit(gfx_packed_bit)
+	.packed_bit(gfx_packed_bit),
+	.dbg_ev_stb(cats_ev_stb),
+	.dbg_ev(cats_ev)
 );
 
 nereid nereid (
