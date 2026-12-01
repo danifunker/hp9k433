@@ -14,6 +14,13 @@ for line in open(sys.argv[1]):
     if line.startswith('#'):
         print(line.rstrip()); continue
     i, h = line.split(); e = int(h, 16)
+    if e >> 56 == 0xF1:
+        # kernel watch (hp425_top DEBUG_KWATCH): {F1, index, 0, SR, time / 256 clocks}
+        kw = ['KBD mouse packet', 'DXM add: on the list', 'DXM add: duplicate', 'PREEMPT', 'DISPATCH',
+              'DXM helper woke', 'DXM helper calls a callback', 'TERM_$ENQUEUE_TPAD', 'TPAD_$DATA', 'EC_$WAITN sleeps']
+        k = (e >> 52) & 0xF
+        print(f'#{i}  KW {kw[k] if k < len(kw) else k:28s} sr {(e >> 32) & 0xFFFF:04X}  t {(e & 0xFFFFFFFF) * 256 / 33e6 * 1e3:12.3f} ms')
+        continue
     if e >> 57 == 0x78:
         continue
     if e >> 56 == 0xF3:

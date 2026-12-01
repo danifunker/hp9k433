@@ -41,7 +41,7 @@ k F12; k Up; k Up; k Up; k Return               # OSD main page -> Advanced
 shot osd_advanced
 k Down; k Return                                # Service switch -> On
 shot osd_switch
-k Down; k Return; k Down                        # back; main page, Apply and reset
+k Down; k Down; k Return; k Down                # past Domain year; back; main page, Apply and reset
 shot osd_apply
 k Return; sleep 14                              # reset; MD waits for a console key
 k Return; sleep 3                               # Return on the Domain keyboard: > prompt

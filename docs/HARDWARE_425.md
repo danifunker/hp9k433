@@ -45,7 +45,7 @@ The 8042 HIL controller firmware is not in the set. The 385's `1820-4784` is ass
 | Ethernet (AUI/thin) | LANCE, 98643-compatible at sc 21 (ID 0x15) | `rtl/hp98643.sv`, `lance.sv`, `lan_wire.sv` |
 | HP-HIL | 8042 at 0x420000 | `rtl/hil_card.sv`, `upi41.sv` |
 | RS-232 | HP-UX: a 16550 at sc 9 (the 385's 98644). Domain: three FRODO UARTs on one DB25, up to 19.2k. | `rtl/hp98644.sv` + new `frodo.sv` |
-| Domain keyboard (7-pin DIN) | FRODO UART0 at 1200 baud 8E1, protocol as in MAME `apollo_kbd.cpp`; the mouse plugs into the keyboard. **Domain/OS will not take HIL keyboards.** | new: PS/2 → Apollo keyboard and mouse |
+| Domain keyboard (7-pin DIN) | FRODO UART0 at 1200 baud 8E1, protocol as in MAME `apollo_kbd.cpp`; the mouse plugs into the keyboard. **Domain/OS will not take HIL keyboards**, and a HIL mouse report leaves it in an interrupt it cannot clear, so the core feeds the keys and the mouse to one side only. | new: PS/2 → Apollo keyboard and mouse |
 | HP parallel | sc 12, DIO ID 0x06; registers undocumented, so a stub | new (stub) |
 | Config EEPROM | 2 KB X2816 behind the controller at 0x400000, loaded from and saved to the SD card | new: `eeprom4xx.sv` |
 | Graphics | **A1416A Color VRX** (Catseye at DIO-II sc 133) first; later the **A1096A** mono (1 bpp, display enable at +0x4000), the only display MD's own self-test drives | `catseye.sv` reused; new `hyperion.sv` |

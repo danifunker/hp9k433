@@ -44,6 +44,11 @@
 //============================================================================
 
 module hp425_top
+#(
+	// debug: 1 = log F1 events when the CPU reaches the Domain/OS SR10.4
+	// kernel addresses listed at kw_addr (the mouse / scheduler chain)
+	parameter DEBUG_KWATCH = 0
+)
 (
 	input             clk,
 	input             reset,
@@ -80,6 +85,7 @@ module hp425_top
 
 	// real-time clock seed (hps_io RTC, MSM6242B layout; bit 64 toggles)
 	input      [64:0] rtc_set,
+	input             rtc_dom_m40,       // in Domain mode the clock's year reads 40 years back
 
 	// HIL keyboard: one HIL keycode per strobe (bit 0 = release)
 	input             hil_key_stb,
@@ -89,9 +95,14 @@ module hp425_top
 	input signed [8:0] hil_mouse_dx,     // right positive
 	input signed [8:0] hil_mouse_dy,     // up positive
 	input       [2:0] hil_mouse_btn,     // {middle, right, left}
-	// Domain keyboard on APCI0 (rtl/apollo_kbd.sv): PS/2 events; the mouse is
-	// the HIL one above (Domain mice plug into the keyboard)
+	// Domain keyboard on APCI0 (rtl/apollo_kbd.sv): PS/2 events; its mouse
+	// (Domain mice plug into the keyboard) has its own strobe and buttons
+	// and shares the HIL mouse's dx / dy.  A report must go to one of the
+	// two only: Domain/OS has no HIL driver, and a HIL mouse report it
+	// cannot take leaves the 8042's level 1 interrupt up for good.
 	input             dkbd_en,
+	input             dkbd_mouse_stb,
+	input       [2:0] dkbd_mouse_btn,    // {middle, right, left}
 	input             dkbd_key_stb,
 	input             dkbd_key_pressed,
 	input       [8:0] dkbd_key_code,     // {E0, set-2 code}
@@ -524,6 +535,7 @@ hil_card hil (
 	.host_din(io8_wdata),
 	.host_dout(hil_dout),
 	.rtc_set(rtc_set),
+	.rtc_year40(rtc_dom_m40 && !boot_hp_mode),
 	.audio(hil_audio),
 	.kbd_stb(hil_key_stb),
 	.kbd_code(hil_key_code),
@@ -634,10 +646,10 @@ apollo_kbd #(.CLK_HZ(33_000_000)) dkbd (
 	.key_stb(dkbd_key_stb),
 	.key_pressed(dkbd_key_pressed),
 	.key_code(dkbd_key_code),
-	.mouse_stb(hil_mouse_stb),
+	.mouse_stb(dkbd_mouse_stb),
 	.mouse_dx(hil_mouse_dx),
 	.mouse_dy(hil_mouse_dy),
-	.mouse_btn(hil_mouse_btn),
+	.mouse_btn(dkbd_mouse_btn),
 	.beep(dkbd_beep)
 );
 assign audio = hil_audio + (dkbd_beep ? 16'sd4096 : 16'sd0);
@@ -737,8 +749,52 @@ always @(posedge clk) begin
 end
 wire        cats_ev_stb;
 wire [63:0] cats_ev;
-assign dbg_ev_stb = tape_ev_stb || spc_ev_stb || apci_ev_stb || cats_ev_stb;
-assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev_stb ? spc_ev : apci_ev_stb ? apci_ev : cats_ev;
+
+// Kernel watch (DEBUG_KWATCH): {F1, index, 0, SR, time / 256 clocks} when the
+// CPU's fetch pointer first reaches kw_addr[index].  The pointer runs ahead
+// of execution, so an address right after a conditional branch or a call
+// also matches when the branch is taken: these follow a return or sit a
+// few instructions into straight code.  (This trace found the HIL mouse's
+// interrupt storm under Domain/OS, 2026-12-01.)
+reg         kw_ev_stb;
+reg  [63:0] kw_ev;
+generate if (DEBUG_KWATCH) begin : kwatch
+	localparam KW_N = 10;
+	function automatic [31:0] kw_addr(input [3:0] i);
+		case (i)
+		4'd0:  kw_addr = 32'h7A42C950;   // KBD_$RCV: a mouse packet goes in the ring
+		4'd1:  kw_addr = 32'h7A423812;   // DXM_$ADD_CALLBACK: the entry goes on the list
+		4'd2:  kw_addr = 32'h7A423776;   // DXM_$ADD_CALLBACK: a duplicate, dropped
+		4'd3:  kw_addr = 32'h7A41FEE2;   // PROC1_$PREEMPT: goes ahead
+		4'd4:  kw_addr = 32'h7A4130D8;   // PROC1_$DISPATCH
+		4'd5:  kw_addr = 32'h7A4239DE;   // DXM helper: woke
+		4'd6:  kw_addr = 32'h7A423944;   // DXM helper: calls a callback
+		4'd7:  kw_addr = 32'h7A4CAE22;   // TERM_$ENQUEUE_TPAD
+		4'd8:  kw_addr = 32'h7A4BD0C0;   // TPAD_$DATA
+		default: kw_addr = 32'h7A42131E; // EC_$WAITN: goes to sleep
+		endcase
+	endfunction
+	reg [KW_N-1:0] kw_hit;
+	integer ki;
+	always @(posedge clk) begin
+		kw_ev_stb <= 1'b0;
+		for (ki = 0; ki < KW_N; ki = ki + 1) begin
+			kw_hit[ki] <= (cpu_dbg[31:0] == kw_addr(ki[3:0]));
+			if (cpu_dbg[31:0] == kw_addr(ki[3:0]) && !kw_hit[ki]) begin
+				kw_ev_stb <= 1'b1;
+				kw_ev     <= {8'hF1, ki[3:0], 4'd0, cpu_dbg[47:32], apci_t[39:8]};
+			end
+		end
+	end
+end
+else begin : no_kwatch
+	always @(posedge clk) begin kw_ev_stb <= 1'b0; kw_ev <= 64'd0; end
+end
+endgenerate
+
+assign dbg_ev_stb = tape_ev_stb || spc_ev_stb || apci_ev_stb || cats_ev_stb || kw_ev_stb;
+assign dbg_ev     = tape_ev_stb ? tape_ev : spc_ev_stb ? spc_ev : apci_ev_stb ? apci_ev :
+                    kw_ev_stb ? kw_ev : cats_ev;
 
 hp98265a scsi (
 	.clk(clk),

@@ -16,6 +16,13 @@
 //  lengths, leap year when the BCD year is a multiple of 4).  It is set from
 //  MiSTer's RTC (hps_io, MSM6242B byte layout) whenever that toggles, in
 //  24-hour mode.
+//
+//  year40: the host sees (and sets) the year 40 years back, the rest as it
+//  is.  Domain/OS counts 4 us ticks from 1980 in 48 bits and SR10.4 takes
+//  bit 47 as a sign, so its calendar ends in November 1997: given 2026 it
+//  wraps to March 1991 with the time of day 5 h 57 min off.  40 years keep
+//  the leap years in step (2026 reads as 1986), so the month, day and time
+//  are right and only the year and the day of the week are not.
 //============================================================================
 
 module msm58321
@@ -33,7 +40,8 @@ module msm58321
 	input      [3:0] din,
 	output     [3:0] dout,
 
-	input     [64:0] rtc_set          // hps_io RTC: bit 64 toggles on an update
+	input     [64:0] rtc_set,         // hps_io RTC: bit 64 toggles on an update
+	input            year40           // the host's year is 40 years back
 );
 
 reg  [3:0] r [0:12];
@@ -41,8 +49,13 @@ reg  [3:0] addr;
 reg [$clog2(CLK_HZ)-1:0] div;
 reg        set_t;
 
+// the tens of the year, 4 less (mod 10) for the host and 4 more from it
+wire [3:0] y10_host = (r[12] >= 4'd4) ? r[12] - 4'd4 : r[12] + 4'd6;
+wire [3:0] y10_set  = (din >= 4'd6) ? din - 4'd6 : din + 4'd4;
+
 assign dout = !(cs2 && read) ? 4'hF :
               addr == 4'd13 ? 4'h0 :
+              addr == 4'd12 ? (year40 ? y10_host : r[12]) :
               addr <= 4'd12 ? r[addr] : 4'hF;
 
 // days in the current month (BCD month in r[10]:r[9], BCD year in r[12]:r[11])
@@ -120,6 +133,7 @@ always @(posedge clk) begin
 			4'd5:       r[addr] <= din[3] ? (din & 4'hB) : din;
 			4'd6:       r[addr] <= din & 4'h7;
 			4'd10:      r[addr] <= din & 4'h1;
+			4'd12:      r[addr] <= year40 ? y10_set : din;
 			default:    r[addr] <= din;
 			endcase
 		end

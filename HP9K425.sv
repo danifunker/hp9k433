@@ -118,6 +118,11 @@ localparam CONF_STR = {
 	// off (rtl/frodo.sv), so On + reset in Domain mode stops the Domain
 	// monitor at its > prompt instead of self-testing and autobooting
 	"P5O[9],Service switch,Off,On;",
+	// Domain/OS SR10.4 cannot hold a date after November 1997 (see
+	// rtl/msm58321.sv): in Domain mode the clock's year reads 40 years back
+	// (2026 as 1986), at once.  Real hands it the true year, which its
+	// Aegis side shows wrapped (March 1991 for December 2026)
+	"P5O[22],Domain year,-40 years,Real;",
 
 	// config version: 1 when RAM became 32 MB and Fast boot Yes by default;
 	// 2 when Network interface None took over the LAN card row (status bit
@@ -369,9 +374,13 @@ reg         dkey_t;
 always @(posedge clk_sys) dkey_t <= kbd_key[10];
 wire        dkey_stb = (kbd_key[10] != dkey_t) && !reset;
 
-// PS/2 mouse -> HIL: {toggle, Y, X, flags(yovf,xovf,ysign,xsign,1,m,r,l)}
+// PS/2 mouse: {toggle, Y, X, flags(yovf,xovf,ysign,xsign,1,m,r,l)}.  Like the
+// keys it goes to one side only, the HIL mouse or the Domain keyboard's
+// (kbd_domain): with both fed, the HIL report raised an interrupt Domain/OS
+// never clears, and the first mouse movement stopped the machine.
 reg         mouse_t;
 always @(posedge clk_sys) mouse_t <= ps2_mouse[24];
+wire        mouse_stb = (mouse_t != ps2_mouse[24]);
 
 // scanout <-> Nereid colormap lookup
 wire  [7:0] so_video, so_overlay;
@@ -390,7 +399,7 @@ wire [63:0] nb_wdata, nb_rdata;
 wire        dbg_ev_stb;
 wire [63:0] dbg_ev, dbg_live, dbg_live2, dbg_live3, dbg_live4;
 
-hp425_top machine
+hp425_top #(.DEBUG_KWATCH(0)) machine
 (
 	.clk(clk_sys),
 	.reset(reset),
@@ -420,13 +429,16 @@ hp425_top machine
 	.leds(leds),
 
 	.rtc_set(rtc),
+	.rtc_dom_m40(!status[22]),
 	.hil_key_stb(key_stb && !kbd_domain),
 	.hil_key_code(key_code),
-	.hil_mouse_stb(mouse_t != ps2_mouse[24]),
+	.hil_mouse_stb(mouse_stb && !kbd_domain),
 	.hil_mouse_dx({ps2_mouse[4], ps2_mouse[15:8]}),
 	.hil_mouse_dy({ps2_mouse[5], ps2_mouse[23:16]}),
 	.hil_mouse_btn(ps2_mouse[2:0]),
 	.dkbd_en(1'b1),
+	.dkbd_mouse_stb(mouse_stb && kbd_domain),
+	.dkbd_mouse_btn(kbd_domain ? ps2_mouse[2:0] : 3'd0),
 	.dkbd_key_stb(dkey_stb && kbd_domain),
 	.dkbd_key_pressed(kbd_key[9]),
 	.dkbd_key_code(kbd_key[8:0]),
