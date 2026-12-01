@@ -486,6 +486,27 @@ initial begin
 	circle(760, 610, 23, 8'h66, 1); circle(5, 900, 20, 8'h44, 1);   circle(900, 1015, 20, 8'h44, 1);
 	compare("filled circles", 560, 540, 300, 140);
 	compare("filled circles at the edges", 0, 870, 960, 154);
+	// bit mode, packed and unpacked by STATUS bit 9 (Domain/OS: a glyph row
+	// is a longword at y * $100, an X pixmap row a word at y * $800)
+	wreg(11'h103, 16'h0090);
+	wreg(11'h280, 16'h0400); set_rule(8'hFF, 4'd3, 4'd3);    // plane 2 only
+	wreg(11'h28A, 16'h0100);
+	wreg(11'h400, 16'h0200);
+	hostw(21'h000300, 32'hA8000000, 4'hF);                   // packed: row 3
+	wreg(11'h400, 16'h0000);
+	hostw(21'h002800, 32'h70000000, 4'hC);                   // unpacked: row 5
+	wreg(11'h28A, 16'h0000);
+	begin : bitchk
+		integer k, bad;
+		bad = 0;
+		for (k = 0; k < 32; k = k + 1)
+			if (vram[3 * 2048 + k][2] !== ((32'hA8000000 >> (31 - k)) & 1)) bad = bad + 1;
+		for (k = 0; k < 16; k = k + 1)
+			if (vram[5 * 2048 + k][2] !== ((16'h7000 >> (15 - k)) & 1)) bad = bad + 1;
+		if (bad) begin $display("FAIL bit mode by STATUS bit 9: %0d", bad); errors = errors + 1; end
+		else $display("ok   bit mode by STATUS bit 9");
+	end
+	wreg(11'h280, 16'hFF00);
 	if (unsupported) begin $display("FAIL unsupported flagged"); errors = errors + 1; end
 	if (errors == 0) $display("ALL TESTS PASSED"); else $display("TEST FAILED (%0d)", errors);
 	$finish;

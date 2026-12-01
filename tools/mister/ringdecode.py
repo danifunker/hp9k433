@@ -41,6 +41,9 @@ for line in open(sys.argv[1]):
         sg = lambda v: v - 8192 if v & 4096 else v
         print(f'#{i}       ...   colour {(e >> 48) & 0xFF:02X} X {sg((e >> 35) & 0x1FFF)} DX {sg((e >> 22) & 0x1FFF)} DY {sg((e >> 9) & 0x1FFF)} linetype {e & 0x1FF:03X}')
         continue
+    if e >> 56 == 0xFA:
+        print(f'#{i}       ...   data {(e >> 24) & 0xFFFFFFFF:08X} prr bank0 planes 0-3 {(e >> 8) & 0xFFFF:04X} bank1 planes 0-1 {e & 0xFF:02X}')
+        continue
     if e >> 56 == 0xF6:
         print(f'#{i}  CATS host write  acntl {(e >> 48) & 0xFF:02X} fben0 {(e >> 40) & 0xFF:02X} fben1 {(e >> 32) & 0xFF:02X}'
               f' prr0 {(e >> 28) & 0xF:X} prr7 {(e >> 24) & 0xF:X} be {(e >> 20) & 0xF:X} addr {((e >> 1) & 0x7FFFF) << 2:06X}')

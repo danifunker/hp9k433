@@ -41,7 +41,8 @@
 //  filled circle is the outline's interior.
 //  Not yet: blink.
 //
-//  Packed bit mode (packed_bit = 1, the A1416A "Kathmandu"): the host window
+//  Packed bit mode (the A1416A "Kathmandu"; STATUS bit 9 once software has
+//  set it, the card ROM's flag packed_bit until then): the host window
 //  is one bit per pixel, 256 bytes per row (2048 pixels): byte offset A holds
 //  pixels 8*(A & 0xFF) .. +7 of row A >> 8, bit 7 leftmost, so every byte lane
 //  covers 8 pixels and a longword 32.  The A1416A card ROM draws its console
@@ -309,6 +310,12 @@ wire        hi = reg_be[1];
 reg         trig;            // T-register write: start a move on each FB-enabled bank
 reg         trig_topcat;     // START_WMOVE: video bank only
 reg         unk_w;           // debug: a write no register took
+// Packed or unpacked bit mode: STATUS bit 9 chooses (Domain/OS's driver sets
+// it for its glyph cache, 256 bytes a row, and clears it for 2048 bytes a
+// row); until software has ever set it, the card ROM's flag does (the boot
+// ROM's console on the A1416A).
+reg         st9_used;
+wire        pk_now = st9_used ? status[9] : packed_bit;
 integer     n;
 
 always @(posedge clk) begin
@@ -327,7 +334,7 @@ always @(posedge clk) begin
 		misc <= 0; rugsc <= 0; wmx <= 0; linepath <= 0; linetype <= 0;
 		wm_w <= 0; wm_h <= 0; wm_sx <= 0; wm_sy <= 0; wm_dx <= 0; wm_dy <= 0;
 		clip_l <= 0; clip_r <= 0; clip_t <= 0; clip_b <= 0;
-		if (reset) begin status <= 0; wm_pend <= 0; vbl_pend <= 0; end
+		if (reset) begin status <= 0; wm_pend <= 0; vbl_pend <= 0; st9_used <= 0; end
 	end
 	else begin
 		if (vbl_rise) vbl_pend <= vbl_pend | vbl_ie;
@@ -401,7 +408,10 @@ always @(posedge clk) begin
 			11'h389: if (|tcwen[1]) trrctl[1] <= combine(trrctl[1], d, reg_be);
 			11'h38A: if (|tcwen[1]) acntl     <= combine(acntl, d, reg_be);
 			11'h38B: if (|tcwen[1]) planemode[1] <= combine(planemode[1], d, reg_be);
-			11'h400: status <= combine(status, d, reg_be);
+			11'h400: begin
+				status <= combine(status, d, reg_be);
+				if (reg_be[1] && d[9]) st9_used <= 1;
+			end
 			default: unk_w <= 1;
 			endcase
 		end
@@ -802,12 +812,12 @@ always @(posedge clk) begin
 		end
 		else if (cpu_req && !cpu_ack) begin
 			h_bit <= acntl[8];
-			h_pk  <= acntl[8] && packed_bit;
+			h_pk  <= acntl[8] && pk_now;
 			h_k   <= 3'd0;
 			if (!cpu_we) begin
 				h_bank  <= acntl[9];
 				vr_req  <= 1; vr_we <= 0; vr_be <= 4'hF;
-				vr_addr <= acntl[8] ? grp_la(acntl[9], packed_bit, 3'd0) : {acntl[9], cpu_addr};
+				vr_addr <= acntl[8] ? grp_la(acntl[9], pk_now, 3'd0) : {acntl[9], cpu_addr};
 				es      <= E_HREAD;
 			end
 			else if (fben[0] == 0 && fben[1] == 0) begin
@@ -816,7 +826,7 @@ always @(posedge clk) begin
 			else begin
 				h_bank  <= (fben[0] == 0);
 				vr_req  <= 1; vr_we <= 0; vr_be <= 4'hF;
-				vr_addr <= acntl[8] ? grp_la(fben[0] == 0, packed_bit, 3'd0) : {fben[0] == 0, cpu_addr};
+				vr_addr <= acntl[8] ? grp_la(fben[0] == 0, pk_now, 3'd0) : {fben[0] == 0, cpu_addr};
 				es      <= E_HREAD;
 			end
 		end
@@ -1120,7 +1130,7 @@ wire        dbg_b   = start_tc ? 1'b0 : bank1_only;
 wire [55:0] dbg_s4  = {rugsc[7:0], trr[dbg_b][15:8], trrctl[dbg_b][15:8], vb[dbg_b][15:8], fben[dbg_b],
                        wrr[dbg_b][0][3:0], wrr[dbg_b][7][3:0], planemode[dbg_b][15:12],
                        start_tc, dbg_b, misc[7], acntl[8]};
-wire [55:0] dbg_s6  = {acntl[15:8], fben[0], fben[1], prr[0][0][11:8], prr[0][7][11:8], cpu_be, cpu_addr[20:2], 1'b0};
+wire [55:0] dbg_s6  = {status[9], 5'd0, acntl[9:8], fben[0], fben[1], prr[0][0][11:8], prr[0][7][11:8], cpu_be, cpu_addr[20:2], 1'b0};
 wire [55:0] dbg_s7  = {27'd0, reg_word_q, reg_be_q, reg_din_q};
 function [5:0] dbg_hash;
 	input [7:0] k;
@@ -1136,40 +1146,28 @@ always @(posedge clk) if (DEBUG_RING == 0) begin
 	dbg_ev     <= 64'd0;
 end
 else begin
+	// every operation and every host write, unfiltered: an operation is F4,
+	// F8 {W, H, SX, SY}, F9 {colour, X, DX, DY, LINETYPE}; a host write is F6,
+	// FA {data, PRR rules of planes 0-3 of bank 0 and 0-1 of bank 1}
 	dbg_ev_stb  <= 1'b0;
-	dbg_f5_pend <= 1'b0;
 	reg_word_q <= reg_word; reg_be_q <= reg_be; reg_din_q <= reg_din;
-	if (reset) dbg_seen <= 64'd0;
+	if (reset) begin dbg_seen <= 64'd0; dbg_f5_pend <= 1'b0; dbg_f8_pend <= 1'b0; end
 	else if (dbg_f5_pend) begin
-		dbg_ev_stb <= 1'b1; dbg_ev <= dbg_f5;
-		dbg_f8_pend <= (dbg_f5[63:56] == 8'hF8);       // a drawing: the second word follows
-		dbg_f5 <= dbg_f8;
+		dbg_ev_stb  <= 1'b1; dbg_ev <= dbg_f5;
+		dbg_f5_pend <= dbg_f8_pend; dbg_f8_pend <= 1'b0;
+		dbg_f5      <= dbg_f8;
 	end
-	else if (dbg_f8_pend) begin
-		dbg_f8_pend <= 1'b0;
-		dbg_ev_stb <= 1'b1; dbg_ev <= dbg_f5;
-	end
-	else if (es == E_IDLE && start_t && rugsc != 16'h0090) begin
-		// every triangle, line and circle, with its numbers:
-		// F4, then F8 {W, H, SX, SY}, F9 {colour, X, DX, DY, LINETYPE}
+	else if (es == E_IDLE && (start_t || start_tc)) begin
 		dbg_ev_stb  <= 1'b1; dbg_ev <= {8'hF4, dbg_s4};
-		dbg_f5_pend <= 1'b1;
+		dbg_f5_pend <= 1'b1; dbg_f8_pend <= 1'b1;
 		dbg_f5      <= {8'hF8, 4'd0, wm_w[12:0], wm_h[12:0], wm_sx[12:0], wm_sy[12:0]};
 		dbg_f8      <= {8'hF9, color[dbg_b][15:8], wmx[12:0], wm_dx[12:0], wm_dy[12:0], linetype[8:0]};
 	end
-	else if (es == E_IDLE && (start_t || start_tc)) begin
-		if (!dbg_seen[dbg_h4]) begin
-			dbg_seen[dbg_h4] <= 1'b1;
-			dbg_ev_stb  <= 1'b1; dbg_ev <= {8'hF4, dbg_s4};
-			dbg_f5_pend <= 1'b1;
-			dbg_f5      <= {8'hF5, color[dbg_b][15:8], planemode[dbg_b][11:8], wm_w[11:0], wm_h[11:0], wm_dx[11:0], wm_dy[11:4]};
-		end
-	end
 	else if (dbg_host_w) begin
-		if (!dbg_seen[dbg_h6]) begin
-			dbg_seen[dbg_h6] <= 1'b1;
-			dbg_ev_stb <= 1'b1; dbg_ev <= {8'hF6, dbg_s6};
-		end
+		dbg_ev_stb  <= 1'b1; dbg_ev <= {8'hF6, dbg_s6};
+		dbg_f5_pend <= 1'b1;
+		dbg_f5      <= {8'hFA, cpu_wdata, prr[0][0][11:8], prr[0][1][11:8], prr[0][2][11:8], prr[0][3][11:8],
+		                prr[1][0][11:8], prr[1][1][11:8]};
 	end
 	else if (unk_w) begin
 		if (!dbg_seen[dbg_h7]) begin

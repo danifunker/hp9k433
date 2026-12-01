@@ -19,12 +19,12 @@ with open(out, 'w') as f:
     while time.time() < end:
         n = rd(0x40) & 0xFFFFFFFF
         if n != last:
-            if n - last > 32:
-                lost += n - last - 32
-                f.write('# lost %d\n' % (n - last - 32))
-                last = n - 32
+            if n - last > 256:
+                lost += n - last - 256
+                f.write('# lost %d\n' % (n - last - 256))
+                last = n - 256
             for i in range(last, n):
-                e = rd(0x100 + 8 * (i % 32))
+                e = rd(0x100 + 8 * (i % 256))
                 if tape_only and e >> 57 == 0x78:
                     continue
                 if sys.argv[3:4] == ['apci'] and e >> 56 != 0xF3:

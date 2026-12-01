@@ -8,7 +8,7 @@
   +$0048  live tape word (every 10 ms): state, SCSI bus lines, HPS request, position
   +$0050  live machine word: the MD LED code, the last device access
   +$0058  the SPC's state;  +$0060  the CPU: {IR, SR, PC}
-  +$0100  ring of the last 32 tape commands (slot = count mod 32)
+  +$0100  ring of the last 256 events (slot = count mod 256)
 """
 import argparse
 import os
@@ -30,7 +30,7 @@ def main():
     a = ap.parse_args()
 
     # every 32-bit half we need, in one ssh call
-    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64] + [0x100 + 4 * i for i in range(64)]
+    offs = [0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64] + [0x100 + 4 * i for i in range(512)]
     cmd = ' '.join(f'devmem {BASE + o:#x} 32;' for o in offs)
     out = subprocess.run(['ssh', '-i', a.key, '-o', 'BatchMode=yes', a.host, cmd],
                          capture_output=True, text=True, check=True).stdout.split()
@@ -61,7 +61,7 @@ def main():
           f'  PCTL {(spc >> 35) & 0xFF:02X}  [{" ".join(flags)}]  drives [{" ".join(own)}]  sees [{" ".join(seen)}]')
     first = max(0, n - min(a.n, 32))
     for i in range(first, n):
-        e = w64(0x100 + 8 * (i % 32))
+        e = w64(0x100 + 8 * (i % 256))
         if e >> 57 == 0x78:
             # SPC event: {F0 SCMD write | F1 INTS change, value, PCTL, bus lines, state, time / 256 clocks}
             tag, val, pc = e >> 56, (e >> 48) & 0xFF, (e >> 40) & 0xFF
