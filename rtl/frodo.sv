@@ -93,11 +93,22 @@ wire  [7:0] pio_in = pioc[7] ? diag : 8'hFF;
 wire  [7:0] pio_s  = (pio_in & ipr) | (~pio_in & ~ipr);
 
 // ---- timers: three 8254-like counters behind a prescaler ----
-// The tick is 1 MHz [I: the real base rate is not documented], divided by
-// (prescaler + 1).  Modes 0, 2 and 3, binary, LSB/MSB access as the control
-// word sets it; counter latch and read-back commands.  Reaching terminal count
-// latches the counter's line and counter 0 also bumps the overflow counter.
-localparam integer TDIV = CLK_HZ / 1_000_000;
+// The base tick is 4 MHz, divided by (prescaler + 1); counter 2 counts every
+// 32nd of those.  [I, from the Domain/OS kernel (TIMER_$INIT, TIME_$CLOCK,
+// 7A4230F4): with the prescaler at 0x0F, counters 0 and 1 count 4 us units
+// (250 kHz; 0x1047 = one 60 Hz tick) and counter 2, its event timer, is loaded
+// with the delay in 4 us units shifted right by 5.]
+// Modes 0, 2 and 3, binary, LSB/MSB access as the control word sets it;
+// counter latch and read-back commands.  t_out is the counter's OUT pin and
+// a rising edge latches the counter's line:
+//   modes 2/3: every terminal count (counter 0 also bumps the overflow
+//              counter), the counter reloads;
+//   mode 0:    OUT falls with the control word and with a new count, rises
+//              once at terminal count; the counter then runs on without
+//              another edge;
+//   a control word for any other mode raises OUT at once.  Domain/OS uses
+//   that to interrupt at once: it writes mode 0, mode 1, mode 0.
+localparam integer TBASE = 4_000_000;
 reg  [15:0] t_cnt [0:2];
 reg  [15:0] t_rel [0:2];
 reg  [15:0] t_lat [0:2];
@@ -105,8 +116,9 @@ reg   [5:0] t_ctl [0:2];
 reg   [7:0] t_stat [0:2];
 reg   [2:0] t_wlsb, t_rlsb, t_latched, t_slat, t_null, t_out;
 reg   [7:0] t_ps, t_pc, t_ov, t_pre;
-reg   [7:0] t_div;
-reg   [2:0] t_fire;
+reg  [31:0] t_acc;
+reg   [4:0] t_div2;
+reg   [2:0] t_fire, t_step;
 
 // ---- interrupt controller ----
 reg  [15:0] mask;
@@ -165,7 +177,7 @@ always @(posedge clk) begin
 		end
 		t_wlsb <= 3'b111; t_rlsb <= 3'b111; t_latched <= 3'b000; t_slat <= 3'b000;
 		t_null <= 3'b111; t_out <= 3'b111;
-		t_ps <= 8'h00; t_pc <= 8'h00; t_ov <= 8'h00; t_pre <= 8'h00; t_div <= 8'd0;
+		t_ps <= 8'h00; t_pc <= 8'h00; t_ov <= 8'h00; t_pre <= 8'h00; t_acc <= 32'd0; t_div2 <= 5'd0;
 	end
 	else begin
 		// PIO edge latch
@@ -174,25 +186,34 @@ always @(posedge clk) begin
 
 		// timer tick
 		t_fire = 3'b000;
-		if (t_div == TDIV - 1) begin
-			t_div <= 8'd0;
+		if (t_acc + TBASE >= CLK_HZ) begin
+			t_acc <= t_acc + TBASE - CLK_HZ;
 			if (t_pre >= t_ps) begin
-				t_pre <= 8'd0;
+				t_pre  <= 8'd0;
+				t_div2 <= t_div2 + 5'd1;
+				t_step = {t_div2 == 5'd31, 2'b11};
 				for (i = 0; i < 3; i = i + 1)
-					if (!t_null[i]) begin
-						if (t_cnt[i] == 16'd1 || (t_ctl[i][3:1] == 3'd0 && t_cnt[i] == 16'd0)) begin
+					if (!t_null[i] && t_step[i]) begin
+						if (t_ctl[i][3:1] == 3'd0) begin
+							// mode 0: one rising edge, then the counter wraps
+							if (t_cnt[i] == 16'd1 && !t_out[i]) begin
+								t_fire[i] = 1'b1;
+								t_out[i] <= 1'b1;
+							end
+							t_cnt[i] <= t_cnt[i] - 16'd1;
+						end
+						else if (t_cnt[i] == 16'd1) begin
 							t_fire[i] = 1'b1;
-							t_cnt[i] <= (t_ctl[i][3:1] == 3'd0) ? 16'hFFFF : t_rel[i];
+							t_cnt[i] <= t_rel[i];
 						end
 						else t_cnt[i] <= t_cnt[i] - 16'd1;
 					end
 			end
 			else t_pre <= t_pre + 8'd1;
 		end
-		else t_div <= t_div + 8'd1;
+		else t_acc <= t_acc + TBASE;
 		t_pend <= t_pend | t_fire;
 		if (t_fire[0]) t_ov <= t_ov + 8'd1;
-		t_out <= t_out ^ t_fire;
 
 		// IVR / ACK
 		if (rd && r == 6'h3E) begin ack_armed <= 1'b1; ack_line <= top_line; end
@@ -228,6 +249,9 @@ always @(posedge clk) begin
 					t_wlsb[tsel] <= ~t_wlsb[tsel];
 				end
 				endcase
+				// mode 0: a complete new count starts another one-shot
+				if (t_ctl[tsel][3:1] == 3'd0 && (t_ctl[tsel][5:4] != 2'b11 || !t_wlsb[tsel]))
+					t_out[tsel] <= 1'b0;
 			end
 			else case (r)
 			6'h2B: begin                                // +AC control word
@@ -248,6 +272,10 @@ always @(posedge clk) begin
 					t_wlsb[din[7:6]] <= 1'b1;
 					t_rlsb[din[7:6]] <= 1'b1;
 					t_null[din[7:6]] <= 1'b1;
+					// OUT: low in mode 0, high in the others; its rising
+					// edge latches the line
+					t_out[din[7:6]]  <= (din[3:1] != 3'd0);
+					if (din[3:1] != 3'd0 && !t_out[din[7:6]]) t_pend[din[7:6]] <= 1'b1;
 				end
 			end
 			6'h2C: t_ps <= din;                         // +B0 prescaler
