@@ -67,6 +67,8 @@ scratch.zip
 # games/HP9K425/ on the MiSTer. See docs/ROMS.md.
 *.rom
 /roms/
+# ... except the set shipped with a release build (see docs/ROMS.md)
+!/release/*.rom
 
 # --- Tooling ----------------------------------------------------------------
 __pycache__/

@@ -1,9 +1,9 @@
 # ROM images
 
-All of these are copyrighted HP firmware. They are **never committed**: `.gitignore` excludes `scratch/`, `*.rom` and `/roms/`.
+All of these are copyrighted HP firmware. The four files the core loads are in [`release/`](../release/) next to the release build (the owner's decision, 2026-12-01); nothing else is committed: `.gitignore` excludes `scratch/`, `/roms/` and every other `*.rom`.
 
 - **Dev machine:** keep them in `scratch/roms/` (the paths below), which the Verilator makefile reads.
-- **MiSTer:** put them in `games/HP9K425/`. Main_MiSTer loads `boot0.rom`-`boot3.rom` at core start (ioctl index n << 6).
+- **MiSTer:** copy `release/boot0.rom`-`boot3.rom` to `games/HP9K425/` and the `.rbf` to `_Unstable/` (or `_Computer/`). Main_MiSTer loads `boot0.rom`-`boot3.rom` at core start (ioctl index n << 6).
 
 | MiSTer file | Role | Source | Size | SHA1 |
 |---|---|---|---|---|
