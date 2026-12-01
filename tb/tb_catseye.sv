@@ -2,7 +2,7 @@
 // Build and run: see tb/README.md.
 // Checks: host longword write/read through PRR; window moves that overlap
 // in all four directions (copy, rule 3); clear (rule 0); per-plane rules
-// (a colour fill); clipping; two-bank FB enable.
+// (a colour fill); clipping; two-bank FB enable; filled triangles and lines.
 `timescale 1ns/1ps
 module tb_catseye;
 reg clk = 0, reset = 1;
@@ -147,6 +147,73 @@ task compare(input [255:0] what, input integer x0, y0, w0, h0);
 		else $display("ok   %0s", what);
 	end
 endtask
+// ---- drawing engine references ----
+task ref_px(input integer xx, yy, input [7:0] col, input [3:0] r, input clip);
+	if (xx >= 0 && xx < 2048 && yy >= 0 && yy < 1024 &&
+	    (!clip || (xx >= 820 && xx <= 870 && yy >= 210 && yy <= 240)))
+		ref_[yy * 2048 + xx] = rule1(r, col, ref_[yy * 2048 + xx], 8'hFF);
+endtask
+// inside: all three edge functions positive, or zero on a right / bottom edge
+function integer edge_in(input integer xa, ya, xb, yb, px, py, flip);
+	integer a, b, e;
+	begin
+		a = yb - ya; b = xa - xb; e = (px - xa) * a + (py - ya) * b;
+		if (flip) begin a = -a; b = -b; e = -e; end
+		edge_in = (e > 0) || (e == 0 && !(a > 0 || (a == 0 && b > 0)));
+	end
+endfunction
+task ref_tri(input integer x0, y0, x1, y1, x2, y2, input [7:0] col, input [3:0] r, input clip);
+	integer xx, yy, ar;
+	begin
+		ar = (x2 - x0) * (y1 - y0) + (y2 - y0) * (x0 - x1);
+		if (ar != 0)
+			for (yy = 0; yy < 1024; yy = yy + 1) for (xx = 0; xx < 1300; xx = xx + 1)
+				if (edge_in(x0, y0, x1, y1, xx, yy, ar < 0) && edge_in(x1, y1, x2, y2, xx, yy, ar < 0) &&
+				    edge_in(x2, y2, x0, y0, xx, yy, ar < 0))
+					ref_px(xx, yy, col, r, clip);
+	end
+endtask
+task tfill(input integer x0, y0, x1, y1, x2, y2);
+	begin
+		wreg(11'h103, 16'h00D0);
+		wreg(11'h104, x0); wreg(11'h105, y0); wreg(11'h108, x1); wreg(11'h109, y1);
+		wreg(11'h10A, x2); wreg(11'h18B, y2);
+		wait_idle;
+	end
+endtask
+task rect(input integer x0, y0, w0, h0, input [7:0] col, input [3:0] r);
+	integer xx, yy;
+	begin
+		for (yy = y0; yy < y0 + h0; yy = yy + 1) for (xx = x0; xx < x0 + w0; xx = xx + 1) ref_px(xx, yy, col, r, 0);
+		if (r == 4'd3) begin
+			tfill(x0 - 1, y0 - 1, x0 - 1, y0 + h0 - 1, x0 + w0 - 1, y0 - 1);
+			tfill(x0 + w0 - 1, y0 - 1, x0 - 1, y0 + h0 - 1, x0 + w0 - 1, y0 + h0 - 1);
+		end
+	end
+endtask
+// MAME video/catseye.cpp draw_line
+task line(input integer xa, ya, xb, yb);
+	integer x1, y1, x2, y2, ddx, ddy, t, e, incy, c1;
+	begin
+		x1 = xa; y1 = ya; x2 = xb; y2 = yb; c1 = 0;
+		ddx = (x2 > x1) ? x2 - x1 : x1 - x2;
+		ddy = (y2 > y1) ? y2 - y1 : y1 - y2;
+		if (ddy > ddx) begin
+			t = y2; y2 = x2; x2 = t;  t = y1; y1 = x1; x1 = t;  t = ddx; ddx = ddy; ddy = t;  c1 = 1;
+		end
+		if (x1 > x2) begin t = y2; y2 = y1; y1 = t;  t = x1; x1 = x2; x2 = t; end
+		e = 2 * ddy - ddx;
+		incy = (y1 <= y2) ? 1 : -1;
+		while (x1 <= x2) begin
+			if (c1) ref_px(y1, x1, 8'h7E, 4'd6, 0); else ref_px(x1, y1, 8'h7E, 4'd6, 0);
+			if (e > 0) begin y1 = y1 + incy; e = e + 2 * (ddy - ddx); end else e = e + 2 * ddy;
+			x1 = x1 + 1;
+		end
+		wreg(11'h108, xa); wreg(11'h109, ya); wreg(11'h10A, xb); wreg(11'h18B, yb);
+		wait_idle;
+	end
+endtask
+
 
 initial begin
 	for (i = 0; i < (4 << 20); i = i + 1) begin vram[i] = 0; ref_[i] = 0; end
@@ -285,6 +352,43 @@ initial begin
 	end
 	wait_idle;
 	compare("BASIC-style glyph moves", 190, 290, 90, 40);
+
+	// ---- the drawing engine: filled triangles ($D0) and lines ($10) ----
+	wreg(11'h287, 16'h5A00);          // COLOR
+	set_rule(8'hFF, 4'd3, 4'd3);
+	// a rectangle the way Domain/OS's driver draws it: two triangles
+	rect(700, 80, 37, 21, 8'h5A, 4'd3);
+	compare("rectangle as two triangles", 680, 60, 80, 60);
+	rect(701, 83, 5, 3, 8'hFF, 4'd6);                 // xor: a pixel drawn twice would show
+	wreg(11'h287, 16'hFF00); set_rule(8'hFF, 4'd6, 4'd3);
+	tfill(700, 82, 700, 85, 705, 82); tfill(705, 82, 700, 85, 705, 85);
+	compare("rectangle, xor", 680, 60, 80, 60);
+	// corners off the screen (the screen clear starts at -1, -1)
+	wreg(11'h287, 16'h3300); set_rule(8'hFF, 4'd3, 4'd3);
+	ref_tri(-1, -1, -1, 150, 260, -1, 8'h33, 4'd3, 0);  tfill(-1, -1, -1, 150, 260, -1);
+	compare("triangle from off screen", 0, 0, 280, 160);
+	// general triangles, both windings, xor
+	wreg(11'h287, 16'hC300); set_rule(8'hFF, 4'd6, 4'd3);
+	ref_tri(310, 20, 420, 95, 333, 140, 8'hC3, 4'd6, 0); tfill(310, 20, 420, 95, 333, 140);
+	ref_tri(333, 140, 420, 95, 440, 150, 8'hC3, 4'd6, 0); tfill(333, 140, 420, 95, 440, 150);
+	ref_tri(500, 30, 500, 31, 620, 90, 8'hC3, 4'd6, 0);  tfill(500, 30, 500, 31, 620, 90);
+	ref_tri(5, 5, 9, 9, 13, 13, 8'hC3, 4'd6, 0);         tfill(5, 5, 9, 9, 13, 13);     // no area
+	compare("triangles", 300, 0, 340, 170);
+	// clipped
+	wreg(11'h10C, 16'd820); wreg(11'h10D, 16'd870); wreg(11'h10E, 16'd210); wreg(11'h10F, 16'd240);
+	wreg(11'h102, 16'h00AC);
+	ref_tri(800, 200, 900, 215, 840, 270, 8'hC3, 4'd6, 1); tfill(800, 200, 900, 215, 840, 270);
+	compare("triangle, clipped", 790, 190, 130, 90);
+	wreg(11'h102, 16'h002C);
+	// lines
+	wreg(11'h287, 16'h7E00); set_rule(8'hFF, 4'd6, 4'd3);
+	wreg(11'h103, 16'h0010);
+	line(1000, 300, 1100, 300); line(1000, 310, 1000, 380); line(1010, 310, 1090, 345);
+	line(1090, 350, 1010, 395); line(1100, 400, 1085, 310); line(1040, 420, 1040, 420);
+	line(1120, 330, 1105, 410); line(-5, 500, 20, 490);
+	compare("lines", 990, 290, 140, 140);
+	compare("line from off screen", 0, 480, 40, 30);
+	wreg(11'h103, 16'h0090);
 
 	if (unsupported) begin $display("FAIL unsupported flagged"); errors = errors + 1; end
 	if (errors == 0) $display("ALL TESTS PASSED"); else $display("TEST FAILED (%0d)", errors);
