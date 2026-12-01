@@ -33,6 +33,14 @@ for line in open(sys.argv[1]):
         print(f'#{i}       ...   color {(e >> 48) & 0xFF:02X} pm[11:8] {(e >> 44) & 0xF:X} w {(e >> 32) & 0xFFF} h {(e >> 20) & 0xFFF}'
               f' dx {(e >> 8) & 0xFFF} dy ~{(e & 0xFF) << 4}')
         continue
+    if e >> 56 == 0xF8:
+        sg = lambda v: v - 8192 if v & 4096 else v
+        print(f'#{i}       ...   W {sg((e >> 39) & 0x1FFF)} H {sg((e >> 26) & 0x1FFF)} SX {sg((e >> 13) & 0x1FFF)} SY {sg(e & 0x1FFF)}')
+        continue
+    if e >> 56 == 0xF9:
+        sg = lambda v: v - 8192 if v & 4096 else v
+        print(f'#{i}       ...   colour {(e >> 48) & 0xFF:02X} X {sg((e >> 35) & 0x1FFF)} DX {sg((e >> 22) & 0x1FFF)} DY {sg((e >> 9) & 0x1FFF)} linetype {e & 0x1FF:03X}')
+        continue
     if e >> 56 == 0xF6:
         print(f'#{i}  CATS host write  acntl {(e >> 48) & 0xFF:02X} fben0 {(e >> 40) & 0xFF:02X} fben1 {(e >> 32) & 0xFF:02X}'
               f' prr0 {(e >> 28) & 0xF:X} prr7 {(e >> 24) & 0xF:X} be {(e >> 20) & 0xF:X} addr {((e >> 1) & 0x7FFFF) << 2:06X}')

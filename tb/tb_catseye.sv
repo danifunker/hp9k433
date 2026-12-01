@@ -215,6 +215,82 @@ task line(input integer xa, ya, xb, yb);
 endtask
 
 
+// line with a line type: the pixels of MAME's walk, in order from the start
+// point, through the pattern (bit 15 first, each bit `rep` pixels)
+integer lpx [0:4095], lpy [0:4095];
+task dline(input integer xa, ya, xb, yb, input [15:0] pat, input integer rep, input integer pos);
+	integer x1, y1, x2, y2, ddx, ddy, t, e, incy, c1, n, k, sw, bit_;
+	begin
+		x1 = xa; y1 = ya; x2 = xb; y2 = yb; c1 = 0; sw = 0; n = 0;
+		ddx = (x2 > x1) ? x2 - x1 : x1 - x2;
+		ddy = (y2 > y1) ? y2 - y1 : y1 - y2;
+		if (ddy > ddx) begin
+			t = y2; y2 = x2; x2 = t;  t = y1; y1 = x1; x1 = t;  t = ddx; ddx = ddy; ddy = t;  c1 = 1;
+		end
+		if (x1 > x2) begin t = y2; y2 = y1; y1 = t;  t = x1; x1 = x2; x2 = t; sw = 1; end
+		e = 2 * ddy - ddx;
+		incy = (y1 <= y2) ? 1 : -1;
+		while (x1 <= x2) begin
+			if (c1) begin lpx[n] = y1; lpy[n] = x1; end else begin lpx[n] = x1; lpy[n] = y1; end
+			n = n + 1;
+			if (e > 0) begin y1 = y1 + incy; e = e + 2 * (ddy - ddx); end else e = e + 2 * ddy;
+			x1 = x1 + 1;
+		end
+		for (k = 0; k < n; k = k + 1) begin
+			bit_ = (pos + k / rep) % 16;
+			if (pat[15 - bit_]) ref_px(lpx[sw ? n - 1 - k : k], lpy[sw ? n - 1 - k : k], 8'h7E, 4'd6, 0);
+		end
+		wreg(11'h106, pat); wreg(11'h107, ((16 - rep) << 8) | ((16 - rep) << 4) | pos);
+		wreg(11'h108, xa); wreg(11'h109, ya); wreg(11'h10A, xb); wreg(11'h18B, yb);
+		wait_idle;
+	end
+endtask
+// circle: the software circle of Domain/OS's driver (dtm_kat + $36F8)
+reg cmark [0:(1<<21)-1];
+task cpt(input integer xx, yy, input [7:0] col, input fill);
+	begin
+		if (!fill) ref_px(xx, yy, col, 4'd6, 0);
+		else if (xx >= -64 && xx < 1984 && yy >= 0 && yy < 1024) cmark[yy * 2048 + xx + 64] = 1;
+	end
+endtask
+task circle(input integer cx, cy, r, input [7:0] col, input fill);
+	integer ii, rr, dd, aa, bb, xx, yy, lo, hi;
+	begin
+		if (fill) for (ii = 0; ii < (1 << 21); ii = ii + 1) cmark[ii] = 0;
+		if (r == 0) cpt(cx, cy, col, fill);
+		else begin
+			cpt(cx, cy - r, col, fill); cpt(cx, cy + r, col, fill); cpt(cx - r, cy, col, fill); cpt(cx + r, cy, col, fill);
+			if (r > 1) begin
+				ii = 1; rr = r; dd = 1 - r; aa = 1; bb = -2 * r;
+				while (ii < rr) begin
+					cpt(cx - rr, cy - ii, col, fill); cpt(cx - rr, cy + ii, col, fill);
+					cpt(cx - ii, cy - rr, col, fill); cpt(cx - ii, cy + rr, col, fill);
+					cpt(cx + ii, cy - rr, col, fill); cpt(cx + ii, cy + rr, col, fill);
+					cpt(cx + rr, cy - ii, col, fill); cpt(cx + rr, cy + ii, col, fill);
+					aa = aa + 2; dd = dd + aa;
+					if (dd >= 0) begin bb = bb + 2; dd = dd + bb; rr = rr - 1; end
+					ii = ii + 1;
+				end
+				if (ii == rr) begin
+					cpt(cx - ii, cy - rr, col, fill); cpt(cx - ii, cy + rr, col, fill);
+					cpt(cx + ii, cy - rr, col, fill); cpt(cx + ii, cy + rr, col, fill);
+				end
+			end
+		end
+		// filled: every row from its leftmost to its rightmost outline pixel
+		if (fill) for (yy = (cy - r < 0 ? 0 : cy - r); yy <= cy + r && yy < 1024; yy = yy + 1) begin
+			lo = -1; hi = -1;
+			lo = 9999;
+			for (xx = cx - r; xx <= cx + r; xx = xx + 1)
+				if (cmark[yy * 2048 + xx + 64]) begin if (lo == 9999) lo = xx; hi = xx; end
+			for (xx = lo; lo != 9999 && xx <= hi; xx = xx + 1) ref_px(xx, yy, col, 4'd6, 0);
+		end
+		wreg(11'h287, {col, 8'h00});
+		wreg(11'h109, cy); wreg(11'h105, r); wreg(11'h180, cx);
+		wait_idle;
+	end
+endtask
+
 initial begin
 	for (i = 0; i < (4 << 20); i = i + 1) begin vram[i] = 0; ref_[i] = 0; end
 	repeat (4) @(posedge clk); reset = 0;
@@ -390,6 +466,26 @@ initial begin
 	compare("line from off screen", 0, 480, 40, 30);
 	wreg(11'h103, 16'h0090);
 
+	// lines with a line type
+	wreg(11'h287, 16'h7E00); set_rule(8'hFF, 4'd6, 4'd3);
+	wreg(11'h103, 16'h0050);
+	dline(1200, 300, 1290, 300, 16'hF0F0, 1, 0);   dline(1290, 310, 1200, 310, 16'hF0F0, 1, 0);
+	dline(1200, 320, 1290, 350, 16'hE4E4, 3, 5);   dline(1290, 400, 1200, 360, 16'hA5C3, 2, 0);
+	dline(1300, 300, 1310, 420, 16'hFF00, 1, 9);   dline(1330, 420, 1320, 300, 16'hCCCC, 16, 0);
+	compare("lines with a line type", 1190, 290, 160, 140);
+	// circles: outline, dashed, filled
+	set_rule(8'hFF, 4'd6, 4'd3);
+	wreg(11'h103, 16'h0030);
+	circle(200, 600, 0, 8'h11, 0);  circle(210, 600, 1, 8'h11, 0);  circle(220, 600, 2, 8'h11, 0);
+	circle(240, 600, 3, 8'h11, 0);  circle(270, 600, 7, 8'h11, 0);  circle(330, 600, 40, 8'h11, 0);
+	circle(330, 600, 41, 8'h22, 0); circle(10, 700, 30, 8'h44, 0);
+	compare("circles", 0, 540, 420, 200);
+	wreg(11'h103, 16'h00F0);
+	circle(600, 600, 0, 8'h11, 1);  circle(610, 600, 1, 8'h11, 1);  circle(620, 600, 2, 8'h11, 1);
+	circle(640, 600, 3, 8'h11, 1);  circle(670, 600, 7, 8'h11, 1);  circle(760, 600, 50, 8'h11, 1);
+	circle(760, 610, 23, 8'h66, 1); circle(5, 900, 20, 8'h44, 1);   circle(900, 1015, 20, 8'h44, 1);
+	compare("filled circles", 560, 540, 300, 140);
+	compare("filled circles at the edges", 0, 870, 960, 154);
 	if (unsupported) begin $display("FAIL unsupported flagged"); errors = errors + 1; end
 	if (errors == 0) $display("ALL TESTS PASSED"); else $display("TEST FAILED (%0d)", errors);
 	$finish;

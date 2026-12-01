@@ -20,16 +20,26 @@
 //  Implemented: host pixel writes through PRR in byte mode and bit mode
 //  (ACNTL $100), window move with WRR, clipping, source plane select, the
 //  TRR=$F0 pattern fill, STATUS, VBLANK and window-move interrupts.
-//  The drawing engine (RUG_SC): $90 the window move; $D0 a filled triangle
-//  with the corners in (W, H), (SX, SY), (DX, DY); $10 / $50 a line from
-//  (SX, SY) to (DX, DY), both ends drawn ($50's line type is not modelled: it
-//  draws solid).  Both take the colour from COLOR through the PRR rules, on
-//  the planes FBEN enables, inside the clip rectangle.  Domain/OS's driver
-//  (/sys/mgrs/dtm_kat) draws a rectangle x..x+w-1, y..y+h-1 as two triangles
-//  with corners at x-1, y-1, x+w-1, y+h-1, so the fill takes a pixel on a
-//  right or bottom edge and leaves one on a left or top edge.
-//  Not yet: circles ($30, $70, $F0), line types, blink.  They set
-//  `unsupported` so the sim can flag them.
+//  The drawing engine (RUG_SC), as Domain/OS's driver (/sys/mgrs/dtm_kat) uses
+//  it.  Every operation takes the colour from COLOR through the PRR rules, on
+//  the planes FBEN enables, inside the clip rectangle:
+//    $90  the window move;
+//    $D0  a filled triangle, corners (W, H), (SX, SY), (DX, DY).  The driver
+//         draws a rectangle x..x+w-1, y..y+h-1 as two triangles with corners
+//         at x-1, y-1, x+w-1, y+h-1, so the fill takes a pixel on a right or
+//         bottom edge and leaves one on a left or top edge;
+//    $10  a line from (SX, SY) to (DX, DY), both ends drawn (Bresenham, the
+//         pixels of MAME's draw_line);  $50 the same with a line type;
+//    $30  a circle, centre (X, SY), radius H, started by a write to X at
+//         +$4300 (the pixels of the driver's own software circle);  $70 the
+//         same with a line type;  $F0 the circle filled.
+//  Line type: LINEPATH is the 16-bit pattern, bit 15 first, a 1 draws;
+//  LINETYPE is {repeat reload, repeat count, pattern bit}: the count runs up
+//  to 15, then reloads and the pattern moves on a bit (the driver writes
+//  16 - repeat into both).  Inferred from the driver, like the rest: on a
+//  circle the pattern here advances per step of the octant walk, and the
+//  filled circle is the outline's interior.
+//  Not yet: blink.
 //
 //  Packed bit mode (packed_bit = 1, the A1416A "Kathmandu"): the host window
 //  is one bit per pixel, 256 bytes per row (2048 pixels): byte offset A holds
@@ -57,7 +67,8 @@
 module catseye
 #(
 	parameter FRAME_CLKS = 549_634,     // 33 MHz / 60.04 Hz
-	parameter VBL_CLKS   = 21_654       // 42 of 1066 lines
+	parameter VBL_CLKS   = 21_654,      // 42 of 1066 lines
+	parameter DEBUG_RING = 0            // 1: F4-F7 events on dbg_ev (about 600 ALMs)
 )
 (
 	input             clk,
@@ -94,10 +105,12 @@ module catseye
 	output reg        unsupported,
 	input             packed_bit,    // A1416A: bit mode is packed 1 bpp (see above)
 
-	// debug ring (board readout): each distinct kind of operation once
+	// debug ring (board readout, only with DEBUG_RING = 1): each distinct kind of operation once
 	//   F4 mover start {rugsc, trr, trrctl, vb (high bytes), fben, wrr plane 0,
 	//      wrr plane 7, planemode[15:12], topcat, bank, clip on, bit mode}
 	//   F5 follows it  {color, planemode[11:8], 0, w, h, dx, dy[11:4]}
+//   a triangle, line or circle is not filtered and has F8 {W, H, SX, SY} and
+//   F9 {colour, X, DX, DY, LINETYPE[8:0]} after its F4
 	//   F6 host write  {acntl hi, fben 0, fben 1, prr plane 0, prr plane 7, be, addr[20:2]}
 	//   F7 write to a register the model does not have {word, be, data}
 	output reg        dbg_ev_stb,
@@ -351,6 +364,12 @@ always @(posedge clk) begin
 				wm_sx <= combine(wm_sx, d, reg_be);
 				wm_dx <= combine(wm_dx, d, reg_be);
 			end
+			11'h180: begin
+				wmx   <= combine(wmx,   d, reg_be);
+				wm_sx <= combine(wm_sx, d, reg_be);
+				wm_dx <= combine(wm_dx, d, reg_be);
+				trig  <= 1;
+			end
 			11'h102: misc     <= combine(misc, d, reg_be);
 			11'h103: rugsc    <= combine(rugsc, d, reg_be);
 			11'h106: linepath <= combine(linepath, d, reg_be);
@@ -409,7 +428,8 @@ localparam E_SRC    = 4'd4;   // mover: source longword read in flight
 localparam E_FLUSH  = 4'd5;   // mover: destination line write-back in flight
 localparam E_DST    = 4'd6;   // mover: destination longword read in flight
 localparam E_END    = 4'd7;   // mover: final write-back, next bank
-localparam E_RSET   = 4'd8;   // triangle / line: set-up steps (r_step)
+localparam E_RSET   = 4'd8;   // triangle / line / circle: set-up steps (r_step)
+localparam E_CIRC   = 4'd9;   // circle: the next point or span
 
 reg   [3:0] es;
 reg         h_bank;           // host write: bank being written
@@ -437,35 +457,75 @@ reg         pend_bank1;        // a T-trigger with both banks enabled
 
 assign wm_busy = (es >= E_PIX);
 
-// ---- triangle and line state ----
+// ---- triangle, line and circle state ----
 // Triangle: the bounding box (clamped to the frame buffer) is walked left to
-// right, top to bottom.  Each edge i has a function E = A*x + B*y + C that is
-// >= 0 inside (the left / top tie rule is folded into C): t_e is its value at
-// the current pixel, t_f three pixels to the right, t_r at the row's start.
-reg                m_draw, m_tri;
+// right, top to bottom.  Each edge i has a function E = A*x + B*y + C whose
+// sign says which side a pixel is on (t_ng: the inside is the negative side;
+// the left / top tie rule is folded into C): t_e is its value at the current
+// pixel, t_r at the row's start, and t_e + 3A that three pixels to the right.
+// A span (m_span, the filled circle's rows) is the same walk with no edges.
+reg                m_draw, m_tri, m_span, m_pt, m_dash;
 reg          [7:0] m_color;
 reg          [2:0] r_step;
-reg                r_bank;
+reg                r_bank, r_circ;
 reg         [11:0] d_x, d_y, t_xmin, t_xmax, t_ymax;
 reg  signed [13:0] t_a [0:2], t_b [0:2];
-reg  signed [27:0] t_e [0:2], t_f [0:2], t_r [0:2];
-reg  signed [27:0] t_pa [0:2], t_pb [0:2], t_ara, t_arb;
-reg                t_empty;
-// Line (Bresenham, as MAME's draw_line): l_x walks the major axis
+reg  signed [15:0] t_a3 [0:2];                      // 3A
+reg  signed [26:0] t_e [0:2], t_r [0:2];
+reg  signed [27:0] t_ar;                            // twice the area, signed by the winding
+reg                t_empty, t_ng;
+wire signed [26:0] t_f [0:2];
+assign t_f[0] = t_e[0] + t_a3[0];
+assign t_f[1] = t_e[1] + t_a3[1];
+assign t_f[2] = t_e[2] + t_a3[2];
+wire         [2:0] t_o_cur = {t_e[2][26], t_e[1][26], t_e[0][26]} ^ {3{~t_ng}};   // outside edge i
+wire         [2:0] t_o_3   = {t_f[2][26], t_f[1][26], t_f[0][26]} ^ {3{~t_ng}};
+// Line (Bresenham): l_x walks the major axis from the start point.  Walking
+// in the negative direction takes the tie the other way, which gives the
+// pixels of the same line walked from its other end (MAME's draw_line
+// always goes left to right).  A circle's points go through l_x / l_y too.
 reg  signed [12:0] l_x, l_y, l_x2;
 reg  signed [14:0] l_e, l_horiz, l_diago;
-reg                l_swap, l_down;
+reg                l_swap, l_down, l_rev;
 wire signed [12:0] l_px = l_swap ? l_y : l_x;
 wire signed [12:0] l_py = l_swap ? l_x : l_y;
 wire               l_oob = l_px[12] || l_px[11] || l_py[12] || l_py[11:10] != 2'd0;
+// Line type
+reg          [3:0] p_cnt, p_idx;
+wire               p_bit = linepath[4'd15 - p_idx];
+// Circle: the driver's software circle.  Step c_i runs from 0 up while the
+// radius c_rr comes down; each step draws the eight points (+-rr, +-i),
+// (+-i, +-rr) (c_ph), or for the filled circle the rows +-i (and, when the
+// radius is about to drop, the rows +-rr).
+reg  signed [12:0] c_i, c_rr;
+reg  signed [13:0] c_d, c_a, c_b;
+reg          [2:0] c_ph;
+reg                c_fill, c_done;
+wire signed [12:0] c_cx  = wmx[12:0], c_cy = wm_sy[12:0];
+wire signed [13:0] c_d1  = c_d + c_a + 14'sd2;
+wire signed [13:0] c_d2  = c_d1 + c_b + 14'sd2;
+wire               c_dn  = !c_d1[13];                              // the radius drops after this step
+wire               c_decp = (c_i == 0) ? (c_rr == 13'sd1) : (c_i < c_rr && c_dn);
+wire               c_last = (c_i == c_rr) || (c_i == 0 && c_rr <= 13'sd1);
+// outline point c_ph: bit 2 swaps the axes, bit 1 the sign of rr, bit 0 of i
+wire signed [12:0] c_si  = c_ph[0] ? -c_i  : c_i;
+wire signed [12:0] c_sr  = c_ph[1] ? -c_rr : c_rr;
+wire               c_pskip = (c_i == 0 && c_ph[0]) || (c_rr == 0 && c_ph[1]) || (c_i == c_rr && !c_ph[2]);
+// span c_ph: 0, 1 the rows -i, +i (half width rr); 2, 3 the rows -rr, +rr (half width i)
+wire signed [12:0] c_ro  = c_ph[1] ? (c_ph[0] ? c_rr : -c_rr) : (c_ph[0] ? c_i : -c_i);
+wire signed [12:0] c_hw  = c_ph[1] ? c_i : c_rr;
+wire signed [13:0] c_row = c_cy + c_ro;
+wire signed [13:0] c_xl  = c_cx - c_hw, c_xr = c_cx + c_hw;
+wire               c_sskip = (c_ph[0] && c_ro == 0) || (c_ph[1] && (!c_decp || c_i == c_rr)) ||
+                             c_row < 0 || c_row > 14'sd1023 || c_xr < 0 || c_xl > 14'sd2047;
 
 wire [11:0] sx = wm_sx[11:0] + m_col;
 wire [11:0] sy = wm_sy[11:0] + m_line;
 wire [11:0] dx = !m_draw ? wm_dx[11:0] + m_col  : m_tri ? d_x : l_px[11:0];
 wire [11:0] dy = !m_draw ? wm_dy[11:0] + m_line : m_tri ? d_y : l_py[11:0];
-wire        t_in_cur = !(t_e[0][27] | t_e[1][27] | t_e[2][27]);
-wire        t_in_3   = !(t_f[0][27] | t_f[1][27] | t_f[2][27]);
-wire        t_out_4  = (t_e[0][27] & t_f[0][27]) | (t_e[1][27] & t_f[1][27]) | (t_e[2][27] & t_f[2][27]);
+wire        t_in_cur = m_span || t_o_cur == 3'd0;
+wire        t_in_3   = m_span || t_o_3 == 3'd0;
+wire        t_out_4  = !m_span && |(t_o_cur & t_o_3);
 wire        t_room4  = dx[1:0] == 2'd0 && {1'b0, d_x} + 13'd3 <= {1'b0, t_xmax};
 
 function in_clip;
@@ -482,7 +542,7 @@ wire        g4    = (m_draw ? (m_tri && t_room4 && t_in_cur && t_in_3) :
                              : (dx[1:0] == 2'd0 && m_col + 12'd3 < wm_w[11:0])) &&
                      (!m_need_src || m_pat || sx[1:0] == dx[1:0])) &&
                     in_clip(gx0, dy) && in_clip(gx0 + 12'd3, dy);
-wire        draw_out = m_tri ? !t_in_cur : l_oob;           // this pixel is not drawn
+wire        draw_out = m_tri ? !t_in_cur : (l_oob || (m_dash && !m_pt && !p_bit));   // this pixel is not drawn
 wire        t_skip4  = m_draw && m_tri && t_room4 && t_out_4;   // nor are the next three
 wire        clipped = !g4 && (!in_clip(dx, dy) || (m_draw && draw_out));
 wire  [2:0] d_n      = (g4 || t_skip4) ? 3'd4 : 3'd1;
@@ -584,9 +644,37 @@ wire signed [12:0] t_cy [0:2];
 assign t_cx[0] = c_x0; assign t_cy[0] = c_y0;
 assign t_cx[1] = c_x1; assign t_cy[1] = c_y1;
 assign t_cx[2] = c_x2; assign t_cy[2] = c_y2;
-wire signed [28:0] t_area = t_ara + t_arb;
-wire               t_neg  = t_area[28];
 integer            ti;
+// the line's start and end along its major and minor axes
+wire               c_steep = c_ady > c_adx;
+wire signed [12:0] c_ma1 = c_steep ? c_y1 : c_x1, c_ma2 = c_steep ? c_y2 : c_x2;
+wire signed [12:0] c_mi1 = c_steep ? c_x1 : c_y1, c_mi2 = c_steep ? c_x2 : c_y2;
+wire signed [13:0] c_dma = c_steep ? c_ady : c_adx, c_dmi = c_steep ? c_adx : c_ady;
+
+task automatic pat_step;         // the line type moves on a pixel
+	begin
+		if (p_cnt == 4'd15) begin p_cnt <= linetype[11:8]; p_idx <= p_idx + 4'd1; end
+		else p_cnt <= p_cnt + 4'd1;
+	end
+endtask
+
+task automatic circ_advance;     // the circle's next step
+	begin
+		c_ph <= 3'd0;
+		if (m_dash) pat_step;
+		if (c_last) c_done <= 1;
+		else if (c_i == 0) c_i <= 13'sd1;
+		else begin
+			c_a <= c_a + 14'sd2;
+			c_i <= c_i + 13'sd1;
+			if (c_dn) begin
+				c_b <= c_b + 14'sd2;  c_d <= c_d2;  c_rr <= c_rr - 13'sd1;
+				if (c_i + 13'sd1 > c_rr - 13'sd1) c_done <= 1;
+			end
+			else c_d <= c_d1;
+		end
+	end
+endtask
 
 task automatic setup_draw;       // the planes, rules and colour of a triangle / line
 	input bank;
@@ -602,6 +690,9 @@ task automatic setup_draw;       // the planes, rules and colour of a triangle /
 		m_need_src <= 0;
 		m_need_dst <= uses_dst(host_rules(bank), fben[bank]);
 		m_srcsel   <= 0;
+		m_span     <= 0;
+		m_pt       <= 0;
+		m_dash     <= 0;
 		sc_v <= 0; dc_v <= 0; dc_valid <= 0; dc_dirty <= 0;
 	end
 endtask
@@ -687,15 +778,17 @@ always @(posedge clk) begin
 	E_IDLE: begin
 		if (start_t || start_tc) begin
 			wm_done_topcat <= start_tc;
-			if (!start_tc && (rugsc == 16'h00D0 || rugsc == 16'h0010 || rugsc == 16'h0050)) begin
+			if (!start_tc && (rugsc == 16'h00D0 || rugsc == 16'h0010 || rugsc == 16'h0050 ||
+			                  rugsc == 16'h0030 || rugsc == 16'h0070 || rugsc == 16'h00F0)) begin
 				pend_bank1 <= |fben[0] && |fben[1];
 				m_tri      <= (rugsc == 16'h00D0);
+				r_circ     <= rugsc[5];
 				r_bank     <= bank1_only;
 				r_step     <= 3'd0;
 				es         <= E_RSET;
 			end
 			else if (rugsc != 16'h0090 && !start_tc) begin
-				// circles ($30, $70, $F0) are not implemented
+				// not a command the model knows
 				unsupported <= 1;
 				wm_done     <= 1;
 			end
@@ -838,23 +931,24 @@ always @(posedge clk) begin
 					for (ti = 0; ti < 3; ti = ti + 1) begin
 						t_r[ti] <= t_r[ti] + t_b[ti];
 						t_e[ti] <= t_r[ti] + t_b[ti];
-						t_f[ti] <= t_r[ti] + t_b[ti] + 28'sd3 * t_a[ti];
 					end
-					if (d_y == t_ymax) es <= E_END;
+					if (m_span) es <= E_CIRC;
+					else if (d_y == t_ymax) es <= E_END;
 				end
 				else begin
 					d_x <= d_x + {9'd0, d_n};
 					for (ti = 0; ti < 3; ti = ti + 1) begin
-						t_e[ti] <= t_e[ti] + (d_n[2] ? 28'sd4 * t_a[ti] : 28'sd1 * t_a[ti]);
-						t_f[ti] <= t_f[ti] + (d_n[2] ? 28'sd4 * t_a[ti] : 28'sd1 * t_a[ti]);
+						t_e[ti] <= t_e[ti] + (d_n[2] ? $signed({t_a[ti], 2'b00}) : $signed({{2{t_a[ti][13]}}, t_a[ti]}));
 					end
 				end
 			end
+			else if (m_draw && m_pt) es <= E_CIRC;
 			else if (m_draw) begin
+				pat_step;
 				if (l_x == l_x2) es <= E_END;
 				else begin
-					l_x <= l_x + 13'sd1;
-					if (l_e > 0) begin
+					l_x <= l_rev ? l_x - 13'sd1 : l_x + 13'sd1;
+					if (l_rev ? !l_e[14] : (l_e > 0)) begin
 						l_y <= l_down ? l_y + 13'sd1 : l_y - 13'sd1;
 						l_e <= l_e + l_diago;
 					end
@@ -914,10 +1008,25 @@ always @(posedge clk) begin
 			es <= E_IDLE;
 		end
 	end
-	// ---- triangle / line set-up ----
+	// ---- triangle / line / circle set-up ----
 	E_RSET: begin
 		r_step <= r_step + 3'd1;
-		if (m_tri) case (r_step)
+		if (r_circ) begin
+			setup_draw(r_bank);
+			c_fill <= rugsc[7];
+			m_tri  <= rugsc[7];                    // the rows go through the triangle walk
+			m_dash <= rugsc[6] && !rugsc[7];
+			p_cnt  <= linetype[7:4];  p_idx <= linetype[3:0];
+			c_i    <= 13'sd0;
+			c_rr   <= {1'b0, wm_h[11:0]};
+			c_d    <= 14'sd1 - $signed({2'b00, wm_h[11:0]});
+			c_a    <= 14'sd1;
+			c_b    <= -$signed({1'b0, wm_h[11:0], 1'b0});
+			c_ph   <= 3'd0;
+			c_done <= 0;
+			es     <= E_CIRC;
+		end
+		else if (m_tri) case (r_step)
 		3'd0: begin
 			setup_draw(r_bank);
 			// edge i runs from corner i to corner i+1
@@ -932,59 +1041,69 @@ always @(posedge clk) begin
 		end
 		3'd1: begin
 			d_x <= t_xmin;
-			for (ti = 0; ti < 3; ti = ti + 1) begin
-				t_pa[ti] <= ($signed({1'b0, t_xmin}) - t_cx[ti]) * t_a[ti];
-				t_pb[ti] <= ($signed({1'b0, d_y})    - t_cy[ti]) * t_b[ti];
-			end
-			t_ara <= (c_x2 - c_x0) * t_a[0];       // twice the area: edge 0 at corner 2
-			t_arb <= (c_y2 - c_y0) * t_b[0];
+			for (ti = 0; ti < 3; ti = ti + 1)
+				t_r[ti] <= ($signed({1'b0, t_xmin}) - t_cx[ti]) * t_a[ti] + ($signed({1'b0, d_y}) - t_cy[ti]) * t_b[ti];
+			t_ar <= (c_x2 - c_x0) * t_a[0] + (c_y2 - c_y0) * t_b[0];     // edge 0 at corner 2
 		end
 		3'd2: begin
-			// turn the edges so that inside is positive
+			// The inside is the positive side when the area is positive.  A
+			// pixel on a left or top edge is outside: with the inside positive
+			// that is an edge with A > 0, or A = 0 and B > 0, and E >= 1 is
+			// inside; otherwise E >= 0.  With the inside negative the same
+			// edges have A < 0, or A = 0 and B < 0: E <= -1, otherwise E <= 0.
+			t_ng <= !t_ar[27];
 			for (ti = 0; ti < 3; ti = ti + 1) begin
-				t_a[ti] <= t_neg ? -t_a[ti] : t_a[ti];
-				t_b[ti] <= t_neg ? -t_b[ti] : t_b[ti];
-				t_r[ti] <= t_neg ? -(t_pa[ti] + t_pb[ti]) : (t_pa[ti] + t_pb[ti]);
+				if (t_ar[27] ? !(t_a[ti] < 0 || (t_a[ti] == 0 && t_b[ti] < 0))
+				             :  (t_a[ti] > 0 || (t_a[ti] == 0 && t_b[ti] > 0)))
+					t_r[ti] <= t_r[ti] - 27'sd1;
+				t_a3[ti] <= $signed({t_a[ti], 1'b0}) + t_a[ti];
 			end
-			if (t_area == 0 || t_empty) es <= E_END;
-		end
-		3'd3: begin
-			// a pixel on a left edge (A > 0) or a top edge (A = 0, B > 0) is outside
-			for (ti = 0; ti < 3; ti = ti + 1)
-				t_r[ti] <= t_r[ti] - ((t_a[ti] > 0 || (t_a[ti] == 0 && t_b[ti] > 0)) ? 28'sd1 : 28'sd0);
+			if (t_ar == 0 || t_empty) es <= E_END;
 		end
 		default: begin
-			for (ti = 0; ti < 3; ti = ti + 1) begin
-				t_e[ti] <= t_r[ti];
-				t_f[ti] <= t_r[ti] + 28'sd3 * t_a[ti];
-			end
+			for (ti = 0; ti < 3; ti = ti + 1) t_e[ti] <= t_r[ti];
 			es <= E_PIX;
 		end
 		endcase
-		else case (r_step)
-		3'd0: begin
+		else begin
 			setup_draw(r_bank);
-			// the major axis becomes x; then left to right
-			l_swap <= c_ady > c_adx;
-			if (c_ady > c_adx) begin
-				l_x <= (c_y1 > c_y2) ? c_y2 : c_y1;  l_x2 <= (c_y1 > c_y2) ? c_y1 : c_y2;
-				l_y <= (c_y1 > c_y2) ? c_x2 : c_x1;
-				l_down  <= (c_y1 > c_y2) ? (c_x2 <= c_x1) : (c_x1 <= c_x2);
-				l_horiz <= {c_adx, 1'b0};
-				l_diago <= {c_adx - c_ady, 1'b0};
-				l_e     <= {c_adx, 1'b0} - c_ady;
-			end
-			else begin
-				l_x <= (c_x1 > c_x2) ? c_x2 : c_x1;  l_x2 <= (c_x1 > c_x2) ? c_x1 : c_x2;
-				l_y <= (c_x1 > c_x2) ? c_y2 : c_y1;
-				l_down  <= (c_x1 > c_x2) ? (c_y2 <= c_y1) : (c_y1 <= c_y2);
-				l_horiz <= {c_ady, 1'b0};
-				l_diago <= {c_ady - c_adx, 1'b0};
-				l_e     <= {c_ady, 1'b0} - c_adx;
-			end
+			m_dash  <= rugsc[6];
+			p_cnt   <= linetype[7:4];  p_idx <= linetype[3:0];
+			// the major axis becomes x
+			l_swap  <= c_steep;
+			l_x     <= c_ma1;  l_x2 <= c_ma2;  l_y <= c_mi1;
+			l_rev   <= c_ma1 > c_ma2;
+			l_down  <= c_mi2 >= c_mi1;
+			l_horiz <= {c_dmi, 1'b0};
+			l_diago <= {c_dmi - c_dma, 1'b0};
+			l_e     <= {c_dmi, 1'b0} - c_dma;
+			es      <= E_PIX;
 		end
-		default: es <= E_PIX;
-		endcase
+	end
+
+	// ---- circle: one point or one row at a time ----
+	E_CIRC: begin
+		if (c_done) es <= E_END;
+		else if (!c_fill) begin
+			if (!c_pskip && !(m_dash && !p_bit)) begin
+				l_swap <= 0;  m_pt <= 1;
+				l_x <= c_cx + (c_ph[2] ? c_si : c_sr);
+				l_y <= c_cy + (c_ph[2] ? c_sr : c_si);
+				es  <= E_PIX;
+			end
+			if (c_ph == 3'd7) circ_advance; else c_ph <= c_ph + 3'd1;
+		end
+		else begin
+			if (!c_sskip) begin
+				m_span <= 1;
+				t_xmin <= c_xl[13] ? 12'd0 : c_xl[11:0];
+				d_x    <= c_xl[13] ? 12'd0 : c_xl[11:0];
+				t_xmax <= (c_xr > 14'sd2047) ? 12'd2047 : c_xr[11:0];
+				d_y    <= c_row[11:0];
+				es     <= E_PIX;
+			end
+			if (c_ph == 3'd3) circ_advance; else c_ph <= c_ph + 3'd1;
+		end
 	end
 	default: es <= E_IDLE;
 	endcase
@@ -995,8 +1114,8 @@ end
 //----------------------------------------------------------------------------
 reg  [10:0] reg_word_q; reg [1:0] reg_be_q; reg [15:0] reg_din_q;
 reg  [63:0] dbg_seen;
-reg  [63:0] dbg_f5;
-reg         dbg_f5_pend;
+reg  [63:0] dbg_f5, dbg_f8;
+reg         dbg_f5_pend, dbg_f8_pend;
 wire        dbg_b   = start_tc ? 1'b0 : bank1_only;
 wire [55:0] dbg_s4  = {rugsc[7:0], trr[dbg_b][15:8], trrctl[dbg_b][15:8], vb[dbg_b][15:8], fben[dbg_b],
                        wrr[dbg_b][0][3:0], wrr[dbg_b][7][3:0], planemode[dbg_b][15:12],
@@ -1012,13 +1131,31 @@ wire  [5:0] dbg_h4 = dbg_hash(8'h15, dbg_s4);
 wire  [5:0] dbg_h6 = dbg_hash(8'h2A, {dbg_s6[55:24], 24'd0});
 wire  [5:0] dbg_h7 = dbg_hash(8'h33, {45'd0, reg_word_q});
 wire        dbg_host_w = (es == E_IDLE) && !(start_t || start_tc) && cpu_req && !cpu_ack && cpu_we;
-always @(posedge clk) begin
+always @(posedge clk) if (DEBUG_RING == 0) begin
+	dbg_ev_stb <= 1'b0;
+	dbg_ev     <= 64'd0;
+end
+else begin
 	dbg_ev_stb  <= 1'b0;
 	dbg_f5_pend <= 1'b0;
 	reg_word_q <= reg_word; reg_be_q <= reg_be; reg_din_q <= reg_din;
 	if (reset) dbg_seen <= 64'd0;
 	else if (dbg_f5_pend) begin
 		dbg_ev_stb <= 1'b1; dbg_ev <= dbg_f5;
+		dbg_f8_pend <= (dbg_f5[63:56] == 8'hF8);       // a drawing: the second word follows
+		dbg_f5 <= dbg_f8;
+	end
+	else if (dbg_f8_pend) begin
+		dbg_f8_pend <= 1'b0;
+		dbg_ev_stb <= 1'b1; dbg_ev <= dbg_f5;
+	end
+	else if (es == E_IDLE && start_t && rugsc != 16'h0090) begin
+		// every triangle, line and circle, with its numbers:
+		// F4, then F8 {W, H, SX, SY}, F9 {colour, X, DX, DY, LINETYPE}
+		dbg_ev_stb  <= 1'b1; dbg_ev <= {8'hF4, dbg_s4};
+		dbg_f5_pend <= 1'b1;
+		dbg_f5      <= {8'hF8, 4'd0, wm_w[12:0], wm_h[12:0], wm_sx[12:0], wm_sy[12:0]};
+		dbg_f8      <= {8'hF9, color[dbg_b][15:8], wmx[12:0], wm_dx[12:0], wm_dy[12:0], linetype[8:0]};
 	end
 	else if (es == E_IDLE && (start_t || start_tc)) begin
 		if (!dbg_seen[dbg_h4]) begin

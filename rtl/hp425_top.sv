@@ -817,7 +817,7 @@ reg         vr_cpu_req;
 wire        vr_cpu_ack;
 wire [31:0] vr_cpu_rdata;
 
-catseye catseye (
+catseye #(.DEBUG_RING(0)) catseye (       // 1: Catseye operations in the debug ring
 	.clk(clk),
 	.reset(reset),
 	.card_reset(card_reset),
