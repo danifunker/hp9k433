@@ -110,7 +110,8 @@ The boot ROM's own self-tests define these behaviours. With them the full 4xx se
   - +F8 (IVR) is read/write in its high nibble, with the low nibble the top line. Reading it arms an acknowledge; writing it disarms.
   - +FC (ACK) returns the top line and clears its latched pending. After an IVR read it also clears that line's mask bit.
   - The APCI lines (12-15) follow the UART INTR level. The timer lines (9-11) latch.
-  - The timers are 8254-like (control word at +AC with read-back, counters at +A0/A4/A8), with prescaler +B0 and overflow counter +B8 (counts timer 0 expiries). The base rate (1 MHz) is inferred [I].
+  - The timers are 8254-like (control word at +AC with read-back, counters at +A0/A4/A8), with prescaler +B0 and overflow counter +B8 (counts timer 0 expiries). Rates, from the Domain/OS kernel [I]: the base is 4 MHz divided by (prescaler + 1); with the prescaler at 0x0F (`TIMER_$INIT`) counters 0 and 1 count 4 us units (counter 0 = 0x1047 is the 60 Hz tick), and counter 2, the kernel's event timer, is loaded with the delay shifted right by 5, so it counts every 32nd unit (128 us).
+  - Counters 1 and 2 run in mode 0 (one interrupt at terminal count; a new count re-arms). The line latches on the rising edge of the counter's OUT, so a control word for another mode interrupts at once: for an event that is already due Domain/OS writes mode 0, mode 1, mode 0 (`TIME_$WRT_TIMER` with a count of 0). Without that edge the event timer stops and every later timed wait hangs, the one at the start of `OS_$SHUTDOWN` included.
 - **Model ID.** At 0x5F400E the ROM accepts 4 (433t) and 5 (425t).
 - **A1416A.** Its ROM header byte at bus 0x1D is 1, and its alternative init table (INITTBL_ALT1 = 0x0503) programs the Nereid timing and leaves ACNTL 0x0100 (bit mode).
   - The console then draws with rows 0x100 bytes apart: **bit mode is packed 1 bpp**, byte offset A = 8 pixels at x = 8·(A & 0xFF), y = A >> 8.
