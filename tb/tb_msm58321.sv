@@ -9,8 +9,8 @@ reg [3:0] din = 0;
 wire [3:0] dout;
 reg [64:0] rtc = 0;
 msm58321 #(.CLK_HZ(1000)) dut(.clk(clk), .reset(reset), .cs2(cs2), .read(rd), .write(wr), .address_write(aw),
-	.din(din), .dout(dout), .rtc_set(rtc), .year40(y40));
-reg y40 = 0;
+	.din(din), .dout(dout), .rtc_set(rtc), .year_fix(yfix), .year_fix_bcd(8'h04));
+reg yfix = 0;
 
 integer errors = 0;
 task setrtc(input [7:0] yy, mo, dd, hh, mi, ss, input [3:0] w);
@@ -64,18 +64,18 @@ initial begin
 	setrtc(8'h23, 8'h04, 8'h30, 8'h23, 8'h59, 8'h59, 4'd0);
 	seconds(1); readtime(t); check("30-day month", t, 48'h230501_000000);
 
-	// year40 (Domain/OS): the host reads and sets the year 40 years back
+	// year_fix (Domain/OS): the host always reads the same year
 	setrtc(8'h26, 8'h12, 8'h01, 8'h15, 8'h40, 8'h45, 4'd2);
-	y40 = 1; readtime(t); check("2026 reads as 1986", t, 48'h861201_154045);
-	y40 = 0; readtime(t); check("the true year is kept", t, 48'h261201_154045);
-	setrtc(8'h03, 8'h02, 8'h28, 8'h23, 8'h59, 8'h59, 4'd5);
-	y40 = 1; readtime(t); check("2003 reads as 1963", t, 48'h630228_235959);
-	wreg(12, 4'd9); wreg(11, 4'd2);                  // the host sets 1992 ...
-	wreg(10, 4'd0); wreg(9, 4'd2); wreg(8, 4'd2); wreg(7, 4'd8);
-	wreg(5, 4'hA); wreg(4, 4'd3); wreg(3, 4'd5); wreg(2, 4'd9); wreg(1, 4'd5); wreg(0, 4'd9);
-	readtime(t); check("host set, read back", t, 48'h920228_235959);
-	seconds(1); readtime(t); check("leap years stay in step", t, 48'h920229_000000);
-	y40 = 0; readtime(t); check("... which is kept as 2032", t, 48'h320229_000000);
+	yfix = 1; readtime(t); check("2026 reads as 2004", t, 48'h041201_154045);
+	yfix = 0; readtime(t); check("the true year is kept", t, 48'h261201_154045);
+	setrtc(8'h26, 8'h12, 8'h31, 8'h23, 8'h59, 8'h59, 4'd4);
+	yfix = 1; seconds(1); readtime(t); check("the year does not move on", t, 48'h040101_000000);
+	yfix = 0; readtime(t); check("the chip's does", t, 48'h270101_000000);
+	setrtc(8'h28, 8'h02, 8'h28, 8'h23, 8'h59, 8'h59, 4'd1);
+	yfix = 1; seconds(1); readtime(t); check("a real 29 February", t, 48'h040229_000000);
+	wreg(12, 4'd9); wreg(11, 4'd2); wreg(8, 4'd1); wreg(7, 4'd5);   // the host sets 1992-02-15
+	readtime(t); check("the host's year is dropped, its day kept", t, 48'h040215_000000);
+	yfix = 0; readtime(t); check("the chip's year stays", t, 48'h280215_000000);
 
 	// 12-hour mode: 11:59:59 PM -> 12:00:00 AM next day
 	wreg(5, 4'b0101);  wreg(4, 4'd1);             // 12-hour, PM, 11

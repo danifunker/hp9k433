@@ -46,7 +46,8 @@ module hil_card
 	output      [7:0] host_dout,
 
 	input      [64:0] rtc_set,        // hps_io RTC (MSM6242B layout, bit 64 toggles)
-	input             rtc_year40,     // the clock's year reads 40 years back (Domain/OS)
+	input             rtc_year_fix,   // the clock's year reads as rtc_year_bcd (Domain/OS)
+	input       [7:0] rtc_year_bcd,
 
 	input             kbd_stb,
 	input       [7:0] kbd_code,
@@ -88,7 +89,8 @@ msm58321 rtc (
 	.din(p1_out[3:0]),
 	.dout(rtc_dout),
 	.rtc_set(rtc_set),
-	.year40(rtc_year40)
+	.year_fix(rtc_year_fix),
+	.year_fix_bcd(rtc_year_bcd)
 );
 
 upi41 cpu (

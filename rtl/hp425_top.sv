@@ -85,7 +85,8 @@ module hp425_top
 
 	// real-time clock seed (hps_io RTC, MSM6242B layout; bit 64 toggles)
 	input      [64:0] rtc_set,
-	input             rtc_dom_m40,       // in Domain mode the clock's year reads 40 years back
+	input             rtc_dom_fix,       // in Domain mode the clock's year reads as rtc_dom_year
+	input       [7:0] rtc_dom_year,      // (BCD, two digits)
 
 	// HIL keyboard: one HIL keycode per strobe (bit 0 = release)
 	input             hil_key_stb,
@@ -535,7 +536,8 @@ hil_card hil (
 	.host_din(io8_wdata),
 	.host_dout(hil_dout),
 	.rtc_set(rtc_set),
-	.rtc_year40(rtc_dom_m40 && !boot_hp_mode),
+	.rtc_year_fix(rtc_dom_fix && !boot_hp_mode),
+	.rtc_year_bcd(rtc_dom_year),
 	.audio(hil_audio),
 	.kbd_stb(hil_key_stb),
 	.kbd_code(hil_key_code),

@@ -118,11 +118,12 @@ localparam CONF_STR = {
 	// off (rtl/frodo.sv), so On + reset in Domain mode stops the Domain
 	// monitor at its > prompt instead of self-testing and autobooting
 	"P5O[9],Service switch,Off,On;",
-	// Domain/OS SR10.4 cannot hold a date after November 1997 (see
-	// rtl/msm58321.sv): in Domain mode the clock's year reads 40 years back
-	// (2026 as 1986), at once.  Real hands it the true year, which its
-	// Aegis side shows wrapped (March 1991 for December 2026)
-	"P5O[22],Domain year,-40 years,Real;",
+	// Domain/OS cannot hold a date after 2015 (see rtl/msm58321.sv): in
+	// Domain mode the clock's year always reads as the one chosen here, at
+	// once; the month, day and time are the real ones.  All are leap years.
+	// Real hands it the true year, which its Aegis side shows wrapped
+	// (March 1991 for December 2026)
+	"P5O[24:22],Domain year,2004,1992,1996,2000,2008,2012,Real;",
 
 	// config version: 1 when RAM became 32 MB and Fast boot Yes by default;
 	// 2 when Network interface None took over the LAN card row (status bit
@@ -399,6 +400,17 @@ wire [63:0] nb_wdata, nb_rdata;
 wire        dbg_ev_stb;
 wire [63:0] dbg_ev, dbg_live, dbg_live2, dbg_live3, dbg_live4;
 
+// OSD Advanced > Domain year
+reg [7:0] dom_year;
+always @(*) case (status[24:22])
+	3'd1:    dom_year = 8'h92;
+	3'd2:    dom_year = 8'h96;
+	3'd3:    dom_year = 8'h00;
+	3'd4:    dom_year = 8'h08;
+	3'd5:    dom_year = 8'h12;
+	default: dom_year = 8'h04;
+endcase
+
 hp425_top #(.DEBUG_KWATCH(0)) machine
 (
 	.clk(clk_sys),
@@ -429,7 +441,8 @@ hp425_top #(.DEBUG_KWATCH(0)) machine
 	.leds(leds),
 
 	.rtc_set(rtc),
-	.rtc_dom_m40(!status[22]),
+	.rtc_dom_fix(status[24:22] < 3'd6),
+	.rtc_dom_year(dom_year),
 	.hil_key_stb(key_stb && !kbd_domain),
 	.hil_key_code(key_code),
 	.hil_mouse_stb(mouse_stb && !kbd_domain),
